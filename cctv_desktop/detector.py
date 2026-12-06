@@ -53,6 +53,9 @@ class Detector:
         so.inter_op_num_threads = 1
         so.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
         so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+        # ไม่ให้ thread วนรอ (spin) หลังตรวจแต่ละภาพ: ค่าเริ่มต้นของ ORT เผา CPU ทุกคอร์ทั้งที่ไม่มีงาน
+        so.add_session_config_entry('session.intra_op.allow_spinning', '0')
+        so.add_session_config_entry('session.inter_op.allow_spinning', '0')
         self.sess = ort.InferenceSession(model_path, so, providers=['CPUExecutionProvider'])
         self.input = self.sess.get_inputs()[0].name
         self.size = int(self.sess.get_inputs()[0].shape[2])

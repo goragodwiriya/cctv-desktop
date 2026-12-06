@@ -547,9 +547,13 @@ class Engine:
                 ms = list(self.hub.busy_ms) if self.hub else []
                 self.ipc.send({'type': 'stats', 'detect_ms': round(sum(ms) / len(ms), 1) if ms else None,
                                'status': self.status})
+        # ห้ามปิดสตรีมจากเธรดนี้: ปิด container ขณะที่เธรดกล้องยังอยู่ใน decode() = FFmpeg segfault
+        # ให้แต่ละเธรดเห็น stop แล้วปิดเอง (ทุกภาพเช็ก stop) · กล้องที่ค้างใน av.open รอไม่เกิน 2 วิ (os._exit ปิดที่เหลือให้)
         for w in self.workers:
             w.stop.set()
-            w._close()
+        deadline = time.monotonic() + 2
+        for w in self.workers:
+            w.join(max(0.0, deadline - time.monotonic()))
         self.tick()
         try:
             os.unlink(C.SOCKET_PATH)
@@ -559,15 +563,21 @@ class Engine:
 
 
 def main():
+    import faulthandler
+    faulthandler.enable()                                   # segfault → พิมพ์ stack ลง journal
+    faulthandler.register(signal.SIGUSR1, all_threads=True)  # kill -USR1 <pid> → ดูว่าเธรดไหนค้าง
     logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(name)s: %(message)s')
-    logging.getLogger('libav').setLevel(logging.ERROR)
-    av.logging.set_level(av.logging.ERROR)
+    # ห้ามใช้ av.logging.set_level(): มันส่ง log ของ FFmpeg ผ่าน Python callback ที่ต้องขอ GIL จากเธรด native
+    # → deadlock ทั้งโปรเซส (ทดสอบแล้วค้างตอนหยุด engine จน systemd ต้อง SIGKILL) · ตั้งระดับฝั่ง FFmpeg ตรง ๆ แทน
+    av.logging.set_libav_level(av.logging.ERROR)
     eng = Engine()
     eng.run()
+    logging.shutdown()
     if eng.restart:   # config เปลี่ยน → เริ่มโปรเซสใหม่ทั้งหมด (ไม่ทิ้งเธรด/โมเดลเก่าค้าง)
         import sys
-        logging.shutdown()
         os.execv(sys.executable, [sys.executable, '-m', 'cctv_desktop.engine'])
+    # ข้ามขั้นเก็บกวาดของ Python: เธรด daemon ที่ยังค้างในโค้ด native (av.open, ORT) จะพังตอน interpreter ปิด
+    os._exit(0)
 
 
 if __name__ == '__main__':
