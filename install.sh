@@ -55,22 +55,10 @@ if ! grep -q 'libxcb-cursor.so.0' <<<"$LIBS" && [[ ! -e "$DATA/lib/libxcb-cursor
 fi
 grep -q 'libmpv.so.2' <<<"$LIBS" || echo "!! ไม่พบ libmpv — ติดตั้ง: sudo apt install libmpv2"
 
-# 4) ค่าตั้ง: ถ้ายังไม่มี ดึงจากเว็บ cctv เดิม (../cctv/config.php) ถ้ามี
+# 4) ค่าตั้ง: ถ้ายังไม่มี สร้างแม่แบบให้กรอกที่อยู่และรหัส NVR
 if [[ ! -s "$CONF_DIR/config.json" ]]; then
-    PHP_CONF="$APP_DIR/../cctv/config.php"
-    if [[ -f "$PHP_CONF" ]] && command -v php >/dev/null; then
-        say "นำเข้าค่าตั้งจาก $PHP_CONF"
-        (umask 077; php -r '$c = require $argv[1];
-            echo json_encode(["nvr" => ["host" => $c["nvr_ip"] ?? "", "username" => $c["username"] ?? "admin",
-                "password" => $c["password"] ?? "", "https" => "auto", "rtsp_port" => 554],
-                "channel_names" => (object) ($c["channel_names"] ?? []),
-                "notify" => ["telegram_bot_token" => $c["telegram_bot_token"] ?? "",
-                             "telegram_chat_id" => $c["telegram_chat_id"] ?? ""]],
-                JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT);' "$PHP_CONF" > "$CONF_DIR/config.json")
-    else
-        say "สร้างค่าตั้งเริ่มต้น — แก้ host/username/password ใน $CONF_DIR/config.json"
-        (umask 077; printf '{\n  "nvr": {"host": "", "username": "admin", "password": ""}\n}\n' > "$CONF_DIR/config.json")
-    fi
+    say "สร้างค่าตั้งเริ่มต้น — แก้ host/username/password ใน $CONF_DIR/config.json"
+    (umask 077; printf '{\n  "nvr": {"host": "", "username": "admin", "password": ""}\n}\n' > "$CONF_DIR/config.json")
 fi
 chmod 600 "$CONF_DIR/config.json"
 

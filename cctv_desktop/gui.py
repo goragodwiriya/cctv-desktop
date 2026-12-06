@@ -14,7 +14,7 @@ import subprocess
 import sys
 import time
 
-from PySide6.QtCore import QDate, QPoint, QRect, QRectF, QSize, Qt, QTimer
+from PySide6.QtCore import QDate, QPoint, QRect, QRectF, QSettings, QSize, Qt, QTimer
 from PySide6.QtGui import QAction, QColor, QIcon, QImageReader, QKeySequence, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDateEdit, QDialog, QDialogButtonBox,
                                QDockWidget, QGridLayout, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDateEdit, QD
 
 from . import config as C
 from .detector import label_th
-from .widgets import EngineClient, MpvView
+from .widgets import EngineClient, MpvView, apply_pending_on_top, set_on_top
 
 LAYOUTS = [('อัตโนมัติ', 0), ('1 จอ', 1), ('4 จอ', 4), ('9 จอ', 9), ('16 จอ', 16)]
 QUALITY = [('คุณภาพอัตโนมัติ', 'auto'), ('HD ทุกจอ', 'hd'), ('SD ทุกจอ', 'sd')]
@@ -100,13 +100,29 @@ class PopoutWindow(QWidget):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.addWidget(self.view)
+        st = win.settings
+        geo = st.value(f'popout/{cam["id"]}/geometry')
+        if geo:
+            self.restoreGeometry(geo)
+        self.on_top = st.value(f'popout/{cam["id"]}/on_top', win.cfg['live'].get('popout_on_top', True), type=bool)
+        set_on_top(self, self.on_top)
+        self._update_title()
         self.view.play(cam['main'])
+
+    def _update_title(self):
+        self.setWindowTitle(('📌 ' if self.on_top else '') + self.cam['name'])
+
+    def set_top(self, on: bool):
+        self.on_top = on
+        set_on_top(self, on)
+        self.win.settings.setValue(f'popout/{self.cam["id"]}/on_top', on)
+        self._update_title()
 
     def menu(self, pos):
         m = QMenu(self)
-        top = m.addAction('อยู่บนสุดเสมอ')
+        top = m.addAction('📌 อยู่บนสุดเสมอ')
         top.setCheckable(True)
-        top.setChecked(bool(self.windowFlags() & Qt.WindowStaysOnTopHint))
+        top.setChecked(self.on_top)
         sd = m.addAction('ใช้ SD (ประหยัด)')
         sd.setCheckable(True)
         sd.setChecked(self.view.url == self.cam['sub'])
@@ -114,8 +130,7 @@ class PopoutWindow(QWidget):
         shot = m.addAction('บันทึกภาพ')
         a = m.exec(pos)
         if a is top:
-            self.setWindowFlag(Qt.WindowStaysOnTopHint, top.isChecked())
-            self.show()
+            self.set_top(top.isChecked())
         elif a is sd:
             self.view.play(self.cam['sub'] if sd.isChecked() else self.cam['main'])
         elif a is full:
@@ -129,7 +144,20 @@ class PopoutWindow(QWidget):
     def set_boxes(self, boxes):
         self.view.set_boxes(boxes)
 
+    def showEvent(self, e):
+        super().showEvent(e)
+        apply_pending_on_top(self)
+
+    def keyPressEvent(self, e):
+        if e.key() == Qt.Key_T and e.modifiers() & Qt.ControlModifier:
+            self.set_top(not self.on_top)
+        elif e.key() == Qt.Key_Escape and self.isFullScreen():
+            self.showNormal()
+        else:
+            super().keyPressEvent(e)
+
     def closeEvent(self, e):
+        self.win.settings.setValue(f'popout/{self.cam["id"]}/geometry', self.saveGeometry())
         self.view.shutdown()
         self.win.popouts.pop(self.cam['id'], None)
         super().closeEvent(e)
@@ -388,6 +416,7 @@ class MainWindow(QMainWindow):
         self.quality_mode = 'auto'
         self.popouts: dict[int, PopoutWindow] = {}
         self.playback = None
+        self.settings = QSettings('cctv-desktop', 'gui')
 
         self.grid_host = QWidget()
         self.grid_host.setStyleSheet('background:#111')
@@ -412,7 +441,20 @@ class MainWindow(QMainWindow):
         self.client.connectedChanged.connect(self.on_engine_conn)
         self.badge_timer = QTimer(self, interval=1000, timeout=self._refresh_badges)
         self.badge_timer.start()
+        geo = self.settings.value('main/geometry')
+        if geo:
+            self.restoreGeometry(geo)
+        self.top_act.setChecked(self.settings.value('main/on_top', False, type=bool))
         self.relayout()
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        apply_pending_on_top(self)
+
+    def set_top(self, on: bool):
+        set_on_top(self, on)
+        self.settings.setValue('main/on_top', on)
+        self.setWindowTitle(('📌 ' if on else '') + 'กล้องวงจรปิด')
 
     # ----- แถบเครื่องมือ
 
@@ -440,6 +482,11 @@ class MainWindow(QMainWindow):
         self.boxes_chk.setChecked(bool(self.cfg['live'].get('show_boxes', True)))
         tb.addWidget(self.boxes_chk)
         tb.addSeparator()
+        self.top_act = QAction('📌 อยู่บนสุด', self, checkable=True)
+        self.top_act.setShortcut(QKeySequence('Ctrl+T'))
+        self.top_act.setToolTip('ให้หน้าต่างนี้อยู่บนสุดทับโปรแกรมอื่น (Ctrl+T)')
+        self.top_act.toggled.connect(self.set_top)
+        tb.addAction(self.top_act)
         tb.addAction('⏮ ย้อนดู', lambda: self.open_playback(None, None))
         a = QAction('เหตุการณ์', self, checkable=True, checked=True)
         a.toggled.connect(lambda on: self.dock.setVisible(on))
@@ -668,6 +715,9 @@ class MainWindow(QMainWindow):
                 t.update_title()
 
     def closeEvent(self, e):
+        self.client.close()
+        if not self.isFullScreen():
+            self.settings.setValue('main/geometry', self.saveGeometry())
         for w in list(self.popouts.values()):
             w.close()
         if self.playback:
@@ -703,27 +753,41 @@ def main():
     ap.add_argument('--popout', type=int, help='เปิดเฉพาะหน้าต่างแยกของกล้องหมายเลขนี้')
     ap.add_argument('--playback', type=int, metavar='CAM', help='เปิดหน้าย้อนดูของกล้องหมายเลขนี้ (5 นาทีก่อน)')
     ap.add_argument('--fullscreen', action='store_true', help='เปิดเต็มจอ')
+    ap.add_argument('--on-top', action='store_true', help='ให้หน้าต่างอยู่บนสุดทับโปรแกรมอื่น')
     ap.add_argument('--layout', type=int, choices=[0, 1, 4, 9, 16], help='จำนวนจอ (0 = อัตโนมัติ)')
     args = ap.parse_args(app.arguments()[1:])
+    if args.popout:
+        # เปิดเฉพาะหน้าต่างแยก ไม่สร้างหน้าต่างหลัก (ไม่ต้องเปิดสตรีมของกล้องอื่น)
+        from types import SimpleNamespace
+        C.ensure_dirs()
+        cfg = C.load()
+        cam = next((c for c in C.cameras(cfg, discover=True) if c['id'] == args.popout), None)
+        if not cam:
+            QMessageBox.critical(None, 'ไม่พบกล้อง', f'ไม่มีกล้องหมายเลข {args.popout}')
+            return 1
+        host = SimpleNamespace(cfg=cfg, settings=QSettings('cctv-desktop', 'gui'), popouts={})
+        pw = host.popouts[cam['id']] = PopoutWindow(host, cam)
+        if args.on_top:
+            pw.set_top(True)
+        pw.show()
+        client = EngineClient(pw)
+        client.message.connect(
+            lambda m: pw.set_boxes(m['boxes']) if m.get('type') == 'det' and m['cam'] == cam['id'] else None)
+        return app.exec()
+
     w = MainWindow()
     if args.layout is not None:
         w.layout_box.setCurrentIndex(next(i for i, (_, n) in enumerate(LAYOUTS) if n == args.layout))
     if args.cam and args.cam in w.tiles:
         w.toggle_zoom(args.cam)
-    if args.popout and args.popout in w.cam_by_id:
-        for t in w.tiles.values():
-            t.halt()
-        w.open_popout(w.cam_by_id[args.popout])
-        w.popouts[args.popout].destroyed.connect(app.quit)
-        w.popouts[args.popout].setAttribute(Qt.WA_DeleteOnClose)
-    else:
-        w.show()
-        if args.fullscreen:
-            w.toggle_full()
+    w.show()
+    if args.on_top:
+        w.top_act.setChecked(True)
+    if args.fullscreen:
+        w.toggle_full()
     if args.playback:
         w.open_playback(args.playback, time.time() - 300)
     return app.exec()
-
 
 if __name__ == '__main__':
     sys.exit(main())

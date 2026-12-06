@@ -29,6 +29,28 @@ def pts_to_local(pts: float) -> float:
     return time.mktime(time.gmtime(pts)) + (pts % 1)
 
 
+def set_on_top(w: QWidget, on: bool) -> None:
+    """ให้หน้าต่างอยู่บนสุดทับโปรแกรมอื่น
+
+    ตั้งที่ QWindow โดยตรง (ส่ง _NET_WM_STATE_ABOVE ให้ window manager) ไม่ใช้ QWidget.setWindowFlag
+    เพราะอันนั้นสร้างหน้าต่าง native ใหม่ → หน้าจอ mpv ที่ฝังด้วย window id จะดับ
+    ต้องเรียกหลังหน้าต่างแสดงแล้วเท่านั้น: ถ้าตั้งก่อน show() หน้าต่างลูกของ mpv จะเสีย (BadDrawable, mpv ค้าง)
+    หน้าต่างที่ยังไม่แสดงจะจำค่าไว้แล้วตั้งให้ตอนแสดงครั้งแรก (ดู apply_pending_on_top)
+    """
+    w._pending_on_top = on
+    h = w.windowHandle()
+    if h is not None and w.isVisible():
+        h.setFlag(Qt.WindowStaysOnTopHint, on)
+        w._pending_on_top = None
+
+
+def apply_pending_on_top(w: QWidget) -> None:
+    """เรียกใน showEvent: ตั้งค่าอยู่บนสุดที่ค้างไว้หลังหน้าต่างแสดงแล้ว"""
+    on = getattr(w, '_pending_on_top', None)
+    if on is not None:
+        QTimer.singleShot(0, lambda: set_on_top(w, on))
+
+
 def ass_escape(s: str) -> str:
     return s.replace('\\', '\\\\').replace('{', '(').replace('}', ')')
 
@@ -227,6 +249,11 @@ class EngineClient(QObject):
         if self.sock.state() == QLocalSocket.UnconnectedState:
             self.buf = b''
             self.sock.connectToServer(str(C.SOCKET_PATH))
+
+    def close(self):
+        self.timer.stop()
+        self.sock.blockSignals(True)
+        self.sock.abort()
 
     def _set(self, on):
         if on != self.connected:

@@ -62,7 +62,8 @@ DEFAULTS: dict = {
         'telegram_chat_id': '',
         'kinds': ['person'],         # ประเภทเหตุการณ์ที่แจ้งเตือน (ชื่อคลาส หรือ motion)
         'cooldown': 60,              # วินาที: กล้องเดิมแจ้งซ้ำได้หลังจากนี้
-        'camera_status': False,      # แจ้งเมื่อกล้องหลุด/กลับมา (ปิดไว้เพราะ cctv-monitor ของเว็บแจ้งอยู่แล้ว)
+        'camera_status': True,       # แจ้งเมื่อกล้องหลุด (นานเกิน offline_alert วินาที) และเมื่อกลับมา
+        'offline_alert': 45,
     },
     'live': {
         'hwdec': 'vaapi,auto-safe',  # ถอดรหัสด้วย GPU (VAAPI) ก่อน ไม่ได้ค่อยให้ mpv เลือกเอง
@@ -70,6 +71,7 @@ DEFAULTS: dict = {
         'single_quality': 'hd',      # คุณภาพเมื่อดูกล้องเดียว/ขยาย/หน้าต่างแยก
         'low_latency': True,
         'show_boxes': True,
+        'popout_on_top': True,       # หน้าต่างแยกของกล้องอยู่บนสุดเป็นค่าเริ่มต้น
     },
     'retention_days': 30,
 }

@@ -215,6 +215,15 @@ class Motion:
         return self.streak >= 2   # ต้องเปลี่ยน 2 ภาพติดกัน กันสัญญาณรบกวน
 
 
+def th_duration(sec: float) -> str:
+    sec = int(sec)
+    if sec < 60:
+        return f'{sec} วินาที'
+    if sec < 3600:
+        return f'{sec // 60} นาที'
+    return f'{sec // 3600} ชม. {sec % 3600 // 60} นาที'
+
+
 def in_zones(box, zones) -> bool:
     """จุดกึ่งกลางขอบล่างของกล่อง (ตำแหน่งเท้า) อยู่ในพื้นที่ที่ไม่ต้องตรวจหรือไม่"""
     fx, fy = (box[0] + box[2]) / 2, box[3]
@@ -347,6 +356,8 @@ class EventState:
         self.motion_id = None
         self.motion_last = 0.0
         self.last_notify = 0.0
+        self.offline_since: float | None = None
+        self.offline_notified = 0.0
 
 
 class Engine:
@@ -385,9 +396,17 @@ class Engine:
         self.status[cam['id']]['online'] = online
         self.ipc.send({'type': 'status', 'cam': cam['id'], 'online': online})
         log.info('cam%s %s', cam['id'], 'online' if online else 'offline')
-        if prev is not None and self.cfg['notify'].get('camera_status'):
-            self.notifier.send(f"{cam['name']}: {'กลับมาออนไลน์' if online else 'ขาดการเชื่อมต่อ'}",
-                               dt.datetime.now().strftime('%H:%M:%S'), urgent=not online)
+        st = self.states[cam['id']]
+        if not online:
+            # แจ้งตอน tick() เมื่อหลุดนานเกิน offline_alert (กล้อง Wi-Fi หลุดแวบเดียวบ่อย ไม่ต้องแจ้ง)
+            # ตอน engine เพิ่งเริ่ม (prev=None) ถือว่าหลุดมาก่อนแล้ว ไม่แจ้ง
+            st.offline_since = time.time() if prev is not None else None
+        else:
+            if st.offline_notified and self.cfg['notify'].get('camera_status'):
+                self.notifier.send(f"{cam['name']}: กลับมาออนไลน์",
+                                   f"{dt.datetime.now():%H:%M:%S} · หลุดไป {th_duration(time.time() - st.offline_notified)}")
+            st.offline_since = None
+            st.offline_notified = 0.0
 
     def on_motion(self, cam, active, frame):
         self.status[cam['id']]['motion'] = active
@@ -492,6 +511,13 @@ class Engine:
                 if st.motion_id is not None and not self.status[cam_id]['motion'] and now - st.motion_last > gap:
                     self._emit_event(st.motion_id)
                     st.motion_id = None
+                n = self.cfg['notify']
+                if (st.offline_since and not st.offline_notified and n.get('camera_status')
+                        and now - st.offline_since > float(n.get('offline_alert', 45))):
+                    st.offline_notified = st.offline_since
+                    cam = self.cam_by_id[cam_id]
+                    self.notifier.send(f"{cam['name']}: ขาดการเชื่อมต่อ",
+                                       f"ตั้งแต่ {dt.datetime.fromtimestamp(st.offline_since):%H:%M:%S}", urgent=True)
 
     def run(self):
         self.ipc.start()
