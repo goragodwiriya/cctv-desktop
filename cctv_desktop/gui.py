@@ -421,6 +421,7 @@ class MainWindow(QMainWindow):
         self.quality_mode = self.settings.value('view/quality', 'auto', type=str)
         self.popouts = app.popouts
         self.playback = None
+        self._auto_dock = False   # True ขณะที่โปรแกรมซ่อน/แสดงแผงเอง (เต็มจอ, ปิดหน้าต่าง)
 
         self.grid_host = QWidget()
         self.grid_host.setStyleSheet('background:#111')
@@ -437,6 +438,12 @@ class MainWindow(QMainWindow):
         self.dock.setWidget(self.events)
         self.dock.setMinimumWidth(330)
         self.addDockWidget(Qt.RightDockWidgetArea, self.dock)
+        # จำว่าเปิด/ปิดแผงเหตุการณ์ไว้ (ทั้งจากปุ่มบนแถบเครื่องมือ และปุ่ม ✕ ของแผงเอง)
+        show_events = self.settings.value('view/events', True, type=bool)
+        self.events_act.setChecked(show_events)
+        self.dock.setVisible(show_events)
+        self.events_act.toggled.connect(lambda on: self.settings.setValue('view/events', on))
+        self.dock.visibilityChanged.connect(self._dock_visibility)
 
         self.engine_label = QLabel('')
         self.statusBar().addPermanentWidget(self.engine_label)
@@ -452,6 +459,13 @@ class MainWindow(QMainWindow):
     def showEvent(self, e):
         super().showEvent(e)
         apply_pending_on_top(self)
+
+    def _dock_visibility(self, visible: bool):
+        # แผงถูกซ่อนเพราะเต็มจอ ย่อหน้าต่าง หรือกำลังปิดโปรแกรม ไม่ใช่ผู้ใช้กดปิด → ไม่ต้องจำ
+        if self._auto_dock or self.isFullScreen() or self.isMinimized() or not self.isVisible():
+            return
+        if self.events_act.isChecked() != visible:
+            self.events_act.setChecked(visible)
 
     def set_top(self, on: bool):
         set_on_top(self, on)
@@ -608,6 +622,13 @@ class MainWindow(QMainWindow):
             self.toggle_full()
 
     def toggle_full(self):
+        self._auto_dock = True
+        try:
+            self._toggle_full()
+        finally:
+            self._auto_dock = False
+
+    def _toggle_full(self):
         if self.isFullScreen():
             self.showNormal()
             self.menuBar().setVisible(True)
@@ -739,6 +760,7 @@ class MainWindow(QMainWindow):
                 t.update_title()
 
     def closeEvent(self, e):
+        self._auto_dock = True
         if not self.isFullScreen():
             self.settings.setValue('main/geometry', self.saveGeometry())
         self.settings.setValue('view/layout', self.layout_n)
