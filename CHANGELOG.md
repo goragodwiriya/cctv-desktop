@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.1 — 2026-12-06
+
+- Remember whether the events panel is shown or hidden (the toolbar button and the panel's own close button stay in sync; full screen no longer changes it)
+
 ## 1.0.0 — 2026-12-06
 
 First public release.
