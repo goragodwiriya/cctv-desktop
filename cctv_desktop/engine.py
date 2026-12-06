@@ -1,0 +1,548 @@
+"""CCTV engine — รันเบื้องหลังตลอดเวลา (systemd --user: cctv-engine.service)
+
+ต่อกล้องละ 1 สตรีม (sub-stream 640×480) ค้างไว้ → ตรวจความเคลื่อนไหวบนภาพย่อ 160×120 →
+เมื่อมีความเคลื่อนไหว ส่งภาพเข้า YOLOX (เธรดเดียวใช้ร่วมทุกกล้อง กัน CPU แย่งกัน) →
+บันทึกเหตุการณ์ลง SQLite + ภาพนิ่ง → แจ้งเตือน (เดสก์ท็อป/Telegram) และกระจายผลสดให้ GUI ทาง Unix socket
+
+การเปิดสตรีมค้างไว้ทำให้รู้ทันทีเมื่อกล้องหลุด โดยไม่ต้อง probe ซ้ำ ๆ (NVR ลง log แค่ตอนเปิด/ปิดสตรีม)
+"""
+from __future__ import annotations
+
+import collections
+import datetime as dt
+import json
+import logging
+import os
+import queue
+import shutil
+import signal
+import socket
+import sqlite3
+import subprocess
+import threading
+import time
+
+import av
+import numpy as np
+from PIL import Image, ImageDraw
+
+from . import config as C
+from .detector import Detector, label_th
+
+log = logging.getLogger('cctv.engine')
+
+MOTION_W, MOTION_H = 160, 120
+MOTION_FPS = 5
+MOTION_HOLD = 3.0          # วินาทีหลังความเคลื่อนไหวสุดท้ายที่ยังตรวจ AI ต่อ
+OFFLINE_AFTER = 15.0       # ไม่มีภาพเกินนี้ = กล้องหลุด
+
+
+# ---------------------------------------------------------------- ฐานข้อมูลเหตุการณ์
+
+class EventStore:
+    def __init__(self, path):
+        self.db = sqlite3.connect(str(path), check_same_thread=False, isolation_level=None)
+        self.db.execute('PRAGMA journal_mode=WAL')
+        self.db.execute('PRAGMA synchronous=NORMAL')
+        self.db.execute('''CREATE TABLE IF NOT EXISTS events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, cam INTEGER NOT NULL, kind TEXT NOT NULL,
+            start REAL NOT NULL, end REAL, score REAL, snap TEXT, boxes TEXT)''')
+        self.db.execute('CREATE INDEX IF NOT EXISTS ev_start ON events(start)')
+        self.lock = threading.Lock()
+
+    def add(self, cam, kind, start, score, snap, boxes) -> int:
+        with self.lock:
+            cur = self.db.execute('INSERT INTO events(cam,kind,start,end,score,snap,boxes) VALUES(?,?,?,?,?,?,?)',
+                                  (cam, kind, start, start, score, snap, json.dumps(boxes)))
+            return int(cur.lastrowid)
+
+    def update(self, eid, **fields):
+        if not fields:
+            return
+        cols = ','.join(f'{k}=?' for k in fields)
+        vals = [json.dumps(v) if k == 'boxes' else v for k, v in fields.items()]
+        with self.lock:
+            self.db.execute(f'UPDATE events SET {cols} WHERE id=?', (*vals, eid))
+
+    def get(self, eid) -> dict | None:
+        with self.lock:
+            row = self.db.execute('SELECT id,cam,kind,start,end,score,snap,boxes FROM events WHERE id=?',
+                                  (eid,)).fetchone()
+        return row_to_event(row) if row else None
+
+    def purge(self, days: int):
+        cutoff = time.time() - days * 86400
+        with self.lock:
+            self.db.execute('DELETE FROM events WHERE start < ?', (cutoff,))
+        day = dt.date.fromtimestamp(cutoff).isoformat()
+        for d in C.SNAP_DIR.glob('????-??-??'):
+            if d.name < day:
+                shutil.rmtree(d, ignore_errors=True)
+
+
+def row_to_event(row) -> dict:
+    return {'id': row[0], 'cam': row[1], 'kind': row[2], 'start': row[3], 'end': row[4], 'score': row[5],
+            'snap': row[6], 'boxes': json.loads(row[7] or '[]')}
+
+
+# ---------------------------------------------------------------- Unix socket → GUI
+
+class Broadcaster:
+    """ส่ง JSON ทีละบรรทัดให้ทุก client · client ที่อ่านไม่ทันจะถูกตัด (ไม่ให้ engine ค้าง)"""
+
+    def __init__(self, path, hello):
+        self.path = str(path)
+        self.hello = hello
+        self.clients: dict[socket.socket, queue.Queue] = {}
+        self.lock = threading.Lock()
+
+    def start(self):
+        try:
+            os.unlink(self.path)
+        except FileNotFoundError:
+            pass
+        self.srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.srv.bind(self.path)
+        os.chmod(self.path, 0o600)
+        self.srv.listen(8)
+        threading.Thread(target=self._accept, name='ipc-accept', daemon=True).start()
+
+    def _accept(self):
+        while True:
+            try:
+                conn, _ = self.srv.accept()
+            except OSError:
+                return
+            q: queue.Queue = queue.Queue(maxsize=500)
+            q.put(self.hello())
+            with self.lock:
+                self.clients[conn] = q
+            threading.Thread(target=self._writer, args=(conn, q), name='ipc-writer', daemon=True).start()
+
+    def _writer(self, conn, q):
+        try:
+            while True:
+                msg = q.get()
+                if msg is None:
+                    break
+                conn.sendall((json.dumps(msg, ensure_ascii=False) + '\n').encode())
+        except OSError:
+            pass
+        finally:
+            with self.lock:
+                self.clients.pop(conn, None)
+            conn.close()
+
+    def send(self, msg):
+        with self.lock:
+            items = list(self.clients.items())
+        for conn, q in items:
+            try:
+                q.put_nowait(msg)
+            except queue.Full:
+                try:
+                    conn.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+
+
+# ---------------------------------------------------------------- แจ้งเตือน
+
+class Notifier:
+    def __init__(self, cfg):
+        self.cfg = cfg['notify']
+        self.q: queue.Queue = queue.Queue(maxsize=50)
+        threading.Thread(target=self._run, name='notifier', daemon=True).start()
+
+    def send(self, title, body, image=None, urgent=False):
+        try:
+            self.q.put_nowait((title, body, image, urgent))
+        except queue.Full:
+            pass
+
+    def _run(self):
+        import requests
+        while True:
+            title, body, image, urgent = self.q.get()
+            if self.cfg.get('desktop') and shutil.which('notify-send'):
+                icon = image or str(C.DATA_DIR / 'icon.png')
+                subprocess.run(['notify-send', '-a', 'กล้องวงจรปิด', '-i', icon, '-u',
+                                'critical' if urgent else 'normal', title, body],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10, check=False)
+            token = (self.cfg.get('telegram_bot_token') or '').strip()
+            chat = str(self.cfg.get('telegram_chat_id') or '').strip()
+            if token and chat:
+                try:
+                    base = f'https://api.telegram.org/bot{token}/'
+                    if image and os.path.exists(image):
+                        with open(image, 'rb') as f:
+                            requests.post(base + 'sendPhoto', data={'chat_id': chat, 'caption': f'{title}\n{body}'},
+                                          files={'photo': f}, timeout=20)
+                    else:
+                        requests.post(base + 'sendMessage', data={'chat_id': chat, 'text': f'{title}\n{body}'},
+                                      timeout=15)
+                except Exception as e:  # noqa: BLE001
+                    log.warning('telegram: %s', e)
+
+
+# ---------------------------------------------------------------- ตรวจความเคลื่อนไหว
+
+class Motion:
+    def __init__(self, threshold: float, min_area: float, ignore: list):
+        self.threshold = threshold
+        self.min_area = min_area
+        self.bg = None
+        self.allowed = np.ones((MOTION_H, MOTION_W), bool)
+        for x1, y1, x2, y2 in ignore or []:
+            self.allowed[int(y1 * MOTION_H):int(np.ceil(y2 * MOTION_H)), int(x1 * MOTION_W):int(np.ceil(x2 * MOTION_W))] = False
+        self.streak = 0
+        self.level = 0.0
+
+    def feed(self, gray: np.ndarray) -> bool:
+        g = gray.astype(np.float32)
+        if self.bg is None or self.bg.shape != g.shape:
+            self.bg = g
+            return False
+        changed = (np.abs(g - self.bg) > self.threshold) & self.allowed
+        frac = float(changed.sum()) / max(1, int(self.allowed.sum()))
+        self.level = frac
+        if frac > 0.5:            # แสงเปลี่ยนทั้งภาพ (เปิด/ปิด IR, ไฟ) → เริ่มพื้นหลังใหม่
+            self.bg = g
+            self.streak = 0
+            return False
+        self.bg += (g - self.bg) * 0.08
+        self.streak = self.streak + 1 if frac >= self.min_area else 0
+        return self.streak >= 2   # ต้องเปลี่ยน 2 ภาพติดกัน กันสัญญาณรบกวน
+
+
+def in_zones(box, zones) -> bool:
+    """จุดกึ่งกลางขอบล่างของกล่อง (ตำแหน่งเท้า) อยู่ในพื้นที่ที่ไม่ต้องตรวจหรือไม่"""
+    fx, fy = (box[0] + box[2]) / 2, box[3]
+    return any(x1 <= fx <= x2 and y1 <= fy <= y2 for x1, y1, x2, y2 in zones)
+
+
+# ---------------------------------------------------------------- กล้องแต่ละตัว
+
+class CameraWorker(threading.Thread):
+    def __init__(self, engine: 'Engine', cam: dict):
+        super().__init__(name=f'cam{cam["id"]}', daemon=True)
+        self.engine = engine
+        self.cam = cam
+        d = engine.cfg['detection']
+        self.motion = Motion(float(d['motion_threshold']), float(d['motion_min_area']), cam.get('ignore'))
+        self.detect_on = bool(d['enabled'] and cam.get('detect', True))
+        self.always = d.get('mode') == 'always'
+        self.detect_interval = 1.0 / max(0.5, float(d['detect_fps']))
+        self.online = None
+        self.last_frame = 0.0
+        self.last_motion = 0.0
+        self.moving = False
+        self.fails = 0
+        self.stop = threading.Event()
+        self.container = None
+
+    def run(self):
+        while not self.stop.is_set():
+            try:
+                self._stream()
+                self.fails = 0 if self.last_frame and time.monotonic() - self.last_frame < 5 else self.fails + 1
+            except Exception as e:  # noqa: BLE001
+                self.fails += 1
+                if self.fails in (1, 3) or self.fails % 20 == 0:
+                    log.warning('cam%s: %s', self.cam['id'], C.redact(str(e)))
+            finally:
+                self._close()
+            if time.monotonic() - self.last_frame > OFFLINE_AFTER and self.fails >= 2:
+                self._set_online(False)
+            self.stop.wait(min(30, 2 * max(1, self.fails)))
+
+    def _close(self):
+        c, self.container = self.container, None
+        if c is not None:
+            try:
+                c.close()
+            except Exception:  # noqa: BLE001
+                pass
+
+    def _stream(self):
+        opts = {'rtsp_transport': 'tcp', 'timeout': '8000000', 'fflags': 'nobuffer', 'max_delay': '500000'}
+        self.container = av.open(self.cam['sub'], options=opts, timeout=(10, 10))
+        stream = self.container.streams.video[0]
+        stream.thread_type = 'AUTO'
+        next_motion = next_detect = 0.0
+        for frame in self.container.decode(stream):
+            if self.stop.is_set():
+                return
+            now = time.monotonic()
+            self.last_frame = now
+            if self.online is not True:
+                self._set_online(True)
+            if now >= next_motion:
+                next_motion = now + 1.0 / MOTION_FPS
+                gray = frame.reformat(width=MOTION_W, height=MOTION_H, format='gray').to_ndarray()
+                moving = self.motion.feed(gray)
+                if moving:
+                    self.last_motion = now
+                active = now - self.last_motion < MOTION_HOLD
+                if active != self.moving:
+                    self.moving = active
+                    self.engine.on_motion(self.cam, active, frame if active else None)
+            if self.detect_on and now >= next_detect and (self.always or now - self.last_motion < MOTION_HOLD):
+                next_detect = now + self.detect_interval
+                self.engine.hub.submit(self.cam['id'], frame, time.time())
+
+    def _set_online(self, on: bool):
+        if self.online is on:
+            return
+        prev, self.online = self.online, on
+        self.engine.on_status(self.cam, on, prev)
+
+
+# ---------------------------------------------------------------- AI (เธรดเดียว ใช้ร่วมทุกกล้อง)
+
+class DetectorHub(threading.Thread):
+    def __init__(self, engine: 'Engine', detector: Detector):
+        super().__init__(name='detector', daemon=True)
+        self.engine = engine
+        self.detector = detector
+        self.pending: dict[int, tuple] = {}
+        self.cond = threading.Condition()
+        self.order: collections.deque[int] = collections.deque()
+        self.busy_ms = collections.deque(maxlen=50)
+
+    def submit(self, cam_id, frame, ts):
+        with self.cond:
+            if cam_id not in self.pending:
+                self.order.append(cam_id)
+            self.pending[cam_id] = (frame, ts)   # เก็บแค่ภาพล่าสุดของแต่ละกล้อง ไม่ให้คิวยาว
+            self.cond.notify()
+
+    def run(self):
+        while True:
+            with self.cond:
+                while not self.order:
+                    self.cond.wait()
+                cam_id = self.order.popleft()
+                frame, ts = self.pending.pop(cam_id)
+            t = time.perf_counter()
+            try:
+                dets = self.detector.detect(frame)
+            except Exception as e:  # noqa: BLE001
+                log.exception('detect: %s', e)
+                continue
+            self.busy_ms.append((time.perf_counter() - t) * 1000)
+            self.engine.on_detections(cam_id, ts, dets, frame)
+
+
+# ---------------------------------------------------------------- เหตุการณ์ต่อกล้อง
+
+class EventState:
+    def __init__(self):
+        self.hits: collections.deque[bool] = collections.deque(maxlen=3)
+        self.event_id = None
+        self.kind = None
+        self.last_hit = 0.0
+        self.best = 0.0
+        self.snap = None
+        self.motion_id = None
+        self.motion_last = 0.0
+        self.last_notify = 0.0
+
+
+class Engine:
+    def __init__(self):
+        C.ensure_dirs()
+        self.cfg = C.load()
+        self.cams = C.cameras(self.cfg, discover=True)
+        self.cam_by_id = {c['id']: c for c in self.cams}
+        self.store = EventStore(C.DB_PATH)
+        self.notifier = Notifier(self.cfg)
+        self.states = {c['id']: EventState() for c in self.cams}
+        self.status: dict[int, dict] = {c['id']: {'online': None, 'motion': False} for c in self.cams}
+        self.lock = threading.Lock()
+        self.ipc = Broadcaster(C.SOCKET_PATH, self._hello)
+        d = self.cfg['detection']
+        model = C.MODEL_DIR / f"{d['model']}.onnx"
+        self.hub = None
+        if d['enabled']:
+            if model.exists():
+                self.hub = DetectorHub(self, Detector(str(model), d['threads'], d['classes'], d['score']))
+            else:
+                log.error('ไม่พบโมเดล %s — ปิดการตรวจจับ AI (ยังตรวจความเคลื่อนไหวได้)', model)
+        self.restart = False
+        self.workers = [CameraWorker(self, c) for c in self.cams]
+        for w in self.workers:
+            if self.hub is None:
+                w.detect_on = False
+
+    def _hello(self):
+        return {'type': 'hello', 'cameras': C.public_cameras(self.cams), 'status': self.status,
+                'detector': self.cfg['detection']['model'] if self.hub else None, 'pid': os.getpid()}
+
+    # ----- callback จากเธรดกล้อง
+
+    def on_status(self, cam, online, prev):
+        self.status[cam['id']]['online'] = online
+        self.ipc.send({'type': 'status', 'cam': cam['id'], 'online': online})
+        log.info('cam%s %s', cam['id'], 'online' if online else 'offline')
+        if prev is not None and self.cfg['notify'].get('camera_status'):
+            self.notifier.send(f"{cam['name']}: {'กลับมาออนไลน์' if online else 'ขาดการเชื่อมต่อ'}",
+                               dt.datetime.now().strftime('%H:%M:%S'), urgent=not online)
+
+    def on_motion(self, cam, active, frame):
+        self.status[cam['id']]['motion'] = active
+        self.ipc.send({'type': 'motion', 'cam': cam['id'], 'active': active})
+        if not self.cfg['detection'].get('record_motion'):
+            return
+        st = self.states[cam['id']]
+        now = time.time()
+        with self.lock:
+            if active:
+                st.motion_last = now
+                if st.motion_id is None:
+                    snap = self._save_snap(cam, frame, [], 'motion', now)
+                    st.motion_id = self.store.add(cam['id'], 'motion', now, None, snap, [])
+                    self._emit_event(st.motion_id)
+                    self._maybe_notify(cam, st, 'motion', snap, None)
+            elif st.motion_id is not None:
+                self.store.update(st.motion_id, end=now)
+                # ปิดจริงตอน tick() เมื่อเงียบเกิน event_gap
+
+    def on_detections(self, cam_id, ts, dets, frame):
+        cam = self.cam_by_id[cam_id]
+        if cam.get('ignore'):
+            dets = [d for d in dets if not in_zones(d['box'], cam['ignore'])]
+        self.ipc.send({'type': 'det', 'cam': cam_id, 'ts': ts, 'boxes': dets})
+        st = self.states[cam_id]
+        hit = bool(dets)
+        with self.lock:
+            st.hits.append(hit)
+            if not hit:
+                return
+            st.last_hit = ts
+            top = dets[0]
+            if st.event_id is None:
+                if sum(st.hits) < int(self.cfg['detection']['confirm']):
+                    return
+                st.kind = top['label']
+                st.best = top['score']
+                st.snap = self._save_snap(cam, frame, dets, st.kind, ts)
+                st.event_id = self.store.add(cam_id, st.kind, ts, st.best, st.snap, dets)
+                self._emit_event(st.event_id)
+                self._maybe_notify(cam, st, st.kind, st.snap, st.best)
+            else:
+                fields = {'end': ts}
+                if top['score'] > st.best + 0.03:   # เก็บภาพที่ชัดที่สุดของเหตุการณ์
+                    st.best = top['score']
+                    self._save_snap(cam, frame, dets, st.kind, ts, path=st.snap)
+                    fields.update(score=st.best, boxes=dets)
+                self.store.update(st.event_id, **fields)
+
+    def _maybe_notify(self, cam, st, kind, snap, score):
+        n = self.cfg['notify']
+        if kind not in (n.get('kinds') or []):
+            return
+        now = time.time()
+        if now - st.last_notify < float(n.get('cooldown', 60)):
+            return
+        st.last_notify = now
+        body = dt.datetime.now().strftime('%H:%M:%S') + (f' · มั่นใจ {score * 100:.0f}%' if score else '')
+        self.notifier.send(f"พบ{label_th(kind)} — {cam['name']}", body, snap, urgent=kind == 'person')
+
+    def _emit_event(self, eid):
+        ev = self.store.get(eid)
+        if ev:
+            self.ipc.send({'type': 'event', 'event': ev})
+
+    def _save_snap(self, cam, frame, dets, kind, ts, path=None) -> str | None:
+        if frame is None:
+            return path
+        try:
+            img: Image.Image = frame.to_image()
+            if dets:
+                dr = ImageDraw.Draw(img)
+                w, h = img.size
+                for d in dets:
+                    x1, y1, x2, y2 = d['box']
+                    dr.rectangle([x1 * w, y1 * h, x2 * w, y2 * h], outline=(255, 40, 40), width=3)
+                    dr.text((x1 * w + 3, max(0, y1 * h - 12)), f"{d['label']} {d['score'] * 100:.0f}%", fill=(255, 40, 40))
+            if path is None:
+                t = dt.datetime.fromtimestamp(ts)
+                d = C.SNAP_DIR / t.strftime('%Y-%m-%d')
+                d.mkdir(parents=True, exist_ok=True)
+                path = str(d / f"cam{cam['id']}-{t.strftime('%H%M%S')}-{int(ts * 1000) % 1000:03d}-{kind}.jpg")
+            img.save(path, 'JPEG', quality=85)
+            return path
+        except Exception as e:  # noqa: BLE001
+            log.warning('snapshot: %s', e)
+            return path
+
+    # ----- ปิดเหตุการณ์ที่เงียบไปแล้ว
+
+    def tick(self):
+        gap = float(self.cfg['detection']['event_gap'])
+        now = time.time()
+        with self.lock:
+            for cam_id, st in self.states.items():
+                if st.event_id is not None and now - st.last_hit > gap:
+                    self.store.update(st.event_id, end=st.last_hit)
+                    self._emit_event(st.event_id)
+                    st.event_id, st.kind, st.best, st.snap = None, None, 0.0, None
+                    st.hits.clear()
+                if st.motion_id is not None and not self.status[cam_id]['motion'] and now - st.motion_last > gap:
+                    self._emit_event(st.motion_id)
+                    st.motion_id = None
+
+    def run(self):
+        self.ipc.start()
+        if self.hub:
+            self.hub.start()
+        for w in self.workers:
+            w.start()
+        log.info('engine started: %d cameras, detector=%s', len(self.cams),
+                 self.cfg['detection']['model'] if self.hub else 'off')
+        stop = threading.Event()
+        signal.signal(signal.SIGTERM, lambda *_: stop.set())
+        signal.signal(signal.SIGINT, lambda *_: stop.set())
+        last_purge = 0.0
+        last_stats = time.time()
+        cfg_mtime = C.config_mtime()
+        while not stop.wait(1.0):
+            self.tick()
+            if C.config_mtime() != cfg_mtime:
+                log.info('config changed — restarting')
+                self.restart = True
+                break
+            if time.time() - last_purge > 3600:
+                last_purge = time.time()
+                self.store.purge(int(self.cfg.get('retention_days', 30)))
+            if time.time() - last_stats > 5:
+                last_stats = time.time()
+                ms = list(self.hub.busy_ms) if self.hub else []
+                self.ipc.send({'type': 'stats', 'detect_ms': round(sum(ms) / len(ms), 1) if ms else None,
+                               'status': self.status})
+        for w in self.workers:
+            w.stop.set()
+            w._close()
+        self.tick()
+        try:
+            os.unlink(C.SOCKET_PATH)
+        except FileNotFoundError:
+            pass
+        self.ipc.srv.close()
+
+
+def main():
+    logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(name)s: %(message)s')
+    logging.getLogger('libav').setLevel(logging.ERROR)
+    av.logging.set_level(av.logging.ERROR)
+    eng = Engine()
+    eng.run()
+    if eng.restart:   # config เปลี่ยน → เริ่มโปรเซสใหม่ทั้งหมด (ไม่ทิ้งเธรด/โมเดลเก่าค้าง)
+        import sys
+        logging.shutdown()
+        os.execv(sys.executable, [sys.executable, '-m', 'cctv_desktop.engine'])
+
+
+if __name__ == '__main__':
+    main()

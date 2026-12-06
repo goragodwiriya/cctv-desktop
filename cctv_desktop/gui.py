@@ -1,0 +1,729 @@
+"""หน้าต่างหลัก CCTV Desktop
+
+- ภาพสด: libmpv ต่อ RTSP ตรง ถอดรหัสด้วย GPU (VAAPI) หน่วงต่ำ · หลายกล้องใช้ sub-stream, กล้องเดียว/ขยาย ใช้ main stream
+- กรอบตรวจจับ/สถานะมาจาก engine ผ่าน Unix socket (engine รันแยกเป็น service จึงตรวจจับต่อแม้ปิดหน้าต่างนี้)
+- เหตุการณ์อ่านจาก SQLite ของ engine (อ่านอย่างเดียว)
+"""
+from __future__ import annotations
+
+import datetime as dt
+import math
+import os
+import sqlite3
+import subprocess
+import sys
+import time
+
+from PySide6.QtCore import QDate, QPoint, QRect, QRectF, QSize, Qt, QTimer
+from PySide6.QtGui import QAction, QColor, QIcon, QImageReader, QKeySequence, QPainter, QPen, QPixmap
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDateEdit, QDialog, QDialogButtonBox,
+                               QDockWidget, QGridLayout, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
+                               QMainWindow, QMenu, QMessageBox, QPushButton, QSizePolicy, QToolBar, QVBoxLayout,
+                               QWidget)
+
+from . import config as C
+from .detector import label_th
+from .widgets import EngineClient, MpvView
+
+LAYOUTS = [('อัตโนมัติ', 0), ('1 จอ', 1), ('4 จอ', 4), ('9 จอ', 9), ('16 จอ', 16)]
+QUALITY = [('คุณภาพอัตโนมัติ', 'auto'), ('HD ทุกจอ', 'hd'), ('SD ทุกจอ', 'sd')]
+SHOT_DIR = C.HOME / 'Pictures' / 'cctv'
+
+
+def save_screenshot(parent, view: MpvView, name: str, ts: float):
+    SHOT_DIR.mkdir(parents=True, exist_ok=True)
+    path = SHOT_DIR / f"{name}-{dt.datetime.fromtimestamp(ts).strftime('%Y%m%d-%H%M%S')}.jpg"
+    try:
+        view.mpv.command('screenshot-to-file', str(path), 'video')
+        if hasattr(parent, 'statusBar'):
+            parent.statusBar().showMessage(f'บันทึกภาพ: {path}', 6000)
+        else:
+            QMessageBox.information(parent, 'บันทึกภาพ', str(path))
+    except Exception as e:  # noqa: BLE001
+        QMessageBox.warning(parent, 'บันทึกภาพไม่ได้', str(e))
+
+
+# ---------------------------------------------------------------- ช่องกล้อง
+
+class Tile(MpvView):
+    def __init__(self, win: 'MainWindow', cam: dict):
+        live = win.cfg['live']
+        super().__init__(win.grid_host, live=True, hwdec=live['hwdec'], low_latency=live['low_latency'])
+        self.win = win
+        self.cam = cam
+        self.quality = None
+        self.status = {'online': None, 'motion': False}
+        self.person_until = 0.0
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.doubleClicked.connect(lambda: win.toggle_zoom(cam['id']))
+        self.contextMenu.connect(lambda pos: win.tile_menu(self, pos))
+        self.set_title(cam['name'])
+        if win.cfg['live'].get('show_zones'):
+            self.set_zones(cam.get('ignore'))
+
+    def start(self, quality: str):
+        if quality != self.quality or not self.url:
+            self.quality = quality
+            self.play(self.cam['main'] if quality == 'hd' else self.cam['sub'])
+        self.update_title()
+
+    def halt(self):
+        if self.url:
+            self.stop()
+        self.quality = None
+
+    def update_title(self):
+        badge = ''
+        if time.monotonic() < self.person_until:
+            badge = '3C3CFF'
+        elif self.status.get('motion'):
+            badge = '00C8FF'
+        q = ' HD' if self.quality == 'hd' else ''
+        self.set_title(f"{self.cam['name']}{q}", badge)
+        if self.status.get('online') is False and not self.playing:
+            self.set_message('กล้องขาดการเชื่อมต่อ')
+
+
+class PopoutWindow(QWidget):
+    """หน้าต่างแยกของกล้อง 1 ตัว (HD) · ตั้งให้อยู่บนสุดได้"""
+
+    def __init__(self, win: 'MainWindow', cam: dict):
+        super().__init__(None, Qt.Window)
+        self.win = win
+        self.cam = cam
+        self.setWindowTitle(cam['name'])
+        self.resize(800, 470)
+        self.view = MpvView(self, live=True, hwdec=win.cfg['live']['hwdec'], low_latency=win.cfg['live']['low_latency'])
+        self.view.set_title(cam['name'])
+        self.view.doubleClicked.connect(self.toggle_full)
+        self.view.contextMenu.connect(self.menu)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(self.view)
+        self.view.play(cam['main'])
+
+    def menu(self, pos):
+        m = QMenu(self)
+        top = m.addAction('อยู่บนสุดเสมอ')
+        top.setCheckable(True)
+        top.setChecked(bool(self.windowFlags() & Qt.WindowStaysOnTopHint))
+        sd = m.addAction('ใช้ SD (ประหยัด)')
+        sd.setCheckable(True)
+        sd.setChecked(self.view.url == self.cam['sub'])
+        full = m.addAction('เต็มจอ')
+        shot = m.addAction('บันทึกภาพ')
+        a = m.exec(pos)
+        if a is top:
+            self.setWindowFlag(Qt.WindowStaysOnTopHint, top.isChecked())
+            self.show()
+        elif a is sd:
+            self.view.play(self.cam['sub'] if sd.isChecked() else self.cam['main'])
+        elif a is full:
+            self.toggle_full()
+        elif a is shot:
+            save_screenshot(self, self.view, self.cam['name'], time.time())
+
+    def toggle_full(self):
+        self.showNormal() if self.isFullScreen() else self.showFullScreen()
+
+    def set_boxes(self, boxes):
+        self.view.set_boxes(boxes)
+
+    def closeEvent(self, e):
+        self.view.shutdown()
+        self.win.popouts.pop(self.cam['id'], None)
+        super().closeEvent(e)
+
+
+# ---------------------------------------------------------------- กำหนดพื้นที่ไม่ตรวจ
+
+class ZoneCanvas(QLabel):
+    def __init__(self, pixmap: QPixmap, zones: list):
+        super().__init__()
+        self.base = pixmap
+        self.zones = [list(z) for z in zones]
+        self.drag: QPoint | None = None
+        self.cur: QPoint | None = None
+        self.setFixedSize(pixmap.size())
+        self.setCursor(Qt.CrossCursor)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.drawPixmap(0, 0, self.base)
+        w, h = self.width(), self.height()
+        p.setPen(QPen(QColor('#ffcc00'), 2))
+        for x1, y1, x2, y2 in self.zones:
+            r = QRectF(x1 * w, y1 * h, (x2 - x1) * w, (y2 - y1) * h)
+            p.fillRect(r, QColor(0, 0, 0, 150))
+            p.drawRect(r)
+        if self.drag and self.cur:
+            p.setPen(QPen(QColor('#ffffff'), 2, Qt.DashLine))
+            p.drawRect(QRect(self.drag, self.cur).normalized())
+
+    def mousePressEvent(self, e):
+        pt = e.position().toPoint()
+        if e.button() == Qt.RightButton:   # คลิกขวาในกรอบ = ลบกรอบนั้น
+            fx, fy = pt.x() / self.width(), pt.y() / self.height()
+            self.zones = [z for z in self.zones if not (z[0] <= fx <= z[2] and z[1] <= fy <= z[3])]
+            self.update()
+        else:
+            self.drag = self.cur = pt
+
+    def mouseMoveEvent(self, e):
+        if self.drag:
+            self.cur = e.position().toPoint()
+            self.update()
+
+    def mouseReleaseEvent(self, e):
+        if self.drag and self.cur:
+            r = QRect(self.drag, self.cur).normalized()
+            if r.width() > 6 and r.height() > 6:
+                w, h = self.width(), self.height()
+                self.zones.append([round(max(0, r.left() / w), 4), round(max(0, r.top() / h), 4),
+                                   round(min(1, r.right() / w), 4), round(min(1, r.bottom() / h), 4)])
+        self.drag = self.cur = None
+        self.update()
+
+
+class ZoneDialog(QDialog):
+    def __init__(self, parent, cam: dict, pixmap: QPixmap, detect: bool):
+        super().__init__(parent)
+        self.setWindowTitle(f"พื้นที่ไม่ตรวจจับ — {cam['name']}")
+        pm = pixmap.scaled(960, 540, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        self.canvas = ZoneCanvas(pm, cam.get('ignore') or [])
+        self.detect = QCheckBox('ตรวจจับคน/ความเคลื่อนไหวในกล้องนี้')
+        self.detect.setChecked(detect)
+        clear = QPushButton('ล้างทั้งหมด')
+        clear.clicked.connect(lambda: (self.canvas.zones.clear(), self.canvas.update()))
+        bb = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        lay = QVBoxLayout(self)
+        lay.addWidget(QLabel('ลากเมาส์เพื่อกำหนดพื้นที่ที่ไม่ต้องตรวจ (เช่นถนน ต้นไม้ไหว) · คลิกขวาในกรอบเพื่อลบ\n'
+                             'คน/วัตถุที่ "เท้า" อยู่ในกรอบจะไม่ถูกนับ และความเคลื่อนไหวในกรอบจะไม่ถูกนับ'))
+        lay.addWidget(self.canvas, 0, Qt.AlignCenter)
+        row = QHBoxLayout()
+        row.addWidget(self.detect)
+        row.addStretch(1)
+        row.addWidget(clear)
+        row.addWidget(bb)
+        lay.addLayout(row)
+
+
+# ---------------------------------------------------------------- รายการเหตุการณ์
+
+class EventsPanel(QWidget):
+    def __init__(self, win: 'MainWindow'):
+        super().__init__()
+        self.win = win
+        self.cam = QComboBox()
+        self.cam.addItem('ทุกกล้อง', 0)
+        for c in win.cams:
+            self.cam.addItem(c['name'], c['id'])
+        self.kind = QComboBox()
+        self.kind.addItem('คน/วัตถุ', 'object')
+        self.kind.addItem('ทุกประเภท', 'all')
+        self.kind.addItem('ความเคลื่อนไหว', 'motion')
+        self.date = QDateEdit(QDate.currentDate(), calendarPopup=True)
+        self.date.setDisplayFormat('dd/MM/yyyy')
+        self.list = QListWidget()
+        self.list.setIconSize(QSize(128, 96))
+        self.list.setUniformItemSizes(True)
+        self.list.setSpacing(1)
+        self.preview = QLabel()
+        self.preview.setAlignment(Qt.AlignCenter)
+        self.preview.setMinimumHeight(200)
+        self.preview.setStyleSheet('background:#000')
+        play = QPushButton('▶ ดูภาพบันทึกช่วงนี้')
+        play.clicked.connect(self.play_selected)
+        folder = QPushButton('เปิดโฟลเดอร์ภาพ')
+        folder.clicked.connect(self.open_folder)
+        self.count = QLabel('')
+
+        top = QHBoxLayout()
+        top.addWidget(self.cam)
+        top.addWidget(self.kind)
+        top.addWidget(self.date)
+        btns = QHBoxLayout()
+        btns.addWidget(play)
+        btns.addWidget(folder)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(4, 4, 4, 4)
+        lay.addLayout(top)
+        lay.addWidget(self.count)
+        lay.addWidget(self.list, 1)
+        lay.addWidget(self.preview)
+        lay.addLayout(btns)
+
+        for w in (self.cam, self.kind):
+            w.currentIndexChanged.connect(self.reload)
+        self.date.dateChanged.connect(self.reload)
+        self.list.currentItemChanged.connect(self.show_preview)
+        self.list.itemDoubleClicked.connect(lambda _: self.play_selected())
+        self.items: dict[int, QListWidgetItem] = {}
+        self._icon_queue: list = []
+        self._icon_timer = QTimer(self, interval=0, timeout=self._load_icons)
+        self.reload()
+
+    def _match(self, ev) -> bool:
+        cid = self.cam.currentData()
+        k = self.kind.currentData()
+        if cid and ev['cam'] != cid:
+            return False
+        if k == 'object' and ev['kind'] == 'motion':
+            return False
+        if k == 'motion' and ev['kind'] != 'motion':
+            return False
+        d = self.date.date()
+        return dt.date.fromtimestamp(ev['start']) == dt.date(d.year(), d.month(), d.day())
+
+    def reload(self):
+        self.list.clear()
+        self.items.clear()
+        self._icon_queue.clear()
+        d = self.date.date()
+        t0 = dt.datetime(d.year(), d.month(), d.day()).timestamp()
+        try:
+            db = sqlite3.connect(f'file:{C.DB_PATH}?mode=ro', uri=True)
+            rows = db.execute('SELECT id,cam,kind,start,end,score,snap,boxes FROM events WHERE start BETWEEN ? AND ? '
+                              'ORDER BY start DESC LIMIT 2000', (t0, t0 + 86400)).fetchall()
+            db.close()
+        except sqlite3.Error:
+            rows = []
+        n = 0
+        for r in rows:
+            ev = {'id': r[0], 'cam': r[1], 'kind': r[2], 'start': r[3], 'end': r[4], 'score': r[5], 'snap': r[6]}
+            if self._match(ev):
+                self._add(ev, at_top=False)
+                n += 1
+        self.count.setText(f'{n} เหตุการณ์')
+        self._icon_timer.start()
+
+    def _text(self, ev) -> str:
+        cam = self.win.cam_by_id.get(ev['cam'], {}).get('name', f"กล้อง {ev['cam']}")
+        t = dt.datetime.fromtimestamp(ev['start']).strftime('%H:%M:%S')
+        dur = int((ev['end'] or ev['start']) - ev['start'])
+        score = f" {ev['score'] * 100:.0f}%" if ev.get('score') else ''
+        return f"{label_th(ev['kind'])}{score} · {cam}\n{t}" + (f'  ({dur} วิ)' if dur > 0 else '')
+
+    def _add(self, ev, at_top=True):
+        it = QListWidgetItem(self._text(ev))
+        it.setData(Qt.UserRole, ev)
+        if ev['kind'] != 'motion':
+            it.setForeground(QColor('#ff7b7b'))
+        if at_top:
+            self.list.insertItem(0, it)
+        else:
+            self.list.addItem(it)
+        self.items[ev['id']] = it
+        self._icon_queue.append(it)
+
+    def _load_icons(self):
+        # โหลดภาพย่อทีละ 20 ไม่ให้หน้าจอค้าง (ถอดรหัส JPEG แบบย่อขนาดตั้งแต่ตอนอ่าน)
+        for _ in range(20):
+            if not self._icon_queue:
+                self._icon_timer.stop()
+                return
+            it = self._icon_queue.pop(0)
+            snap = it.data(Qt.UserRole).get('snap')
+            if snap and os.path.exists(snap):
+                r = QImageReader(snap)
+                r.setScaledSize(QSize(128, 96))
+                img = r.read()
+                if not img.isNull():
+                    it.setIcon(QIcon(QPixmap.fromImage(img)))
+
+    def on_event(self, ev):
+        if not self._match(ev):
+            return
+        it = self.items.get(ev['id'])
+        if it:
+            it.setText(self._text(ev))
+            it.setData(Qt.UserRole, ev)
+            self._icon_queue.append(it)
+        else:
+            self._add(ev, at_top=True)
+            self.count.setText(f'{len(self.items)} เหตุการณ์')
+        self._icon_timer.start()
+        if self.list.currentItem() is it and it is not None:
+            self.show_preview(it)
+
+    def show_preview(self, it, _prev=None):
+        if not it:
+            return
+        snap = it.data(Qt.UserRole).get('snap')
+        if snap and os.path.exists(snap):
+            pm = QPixmap(snap)
+            self.preview.setPixmap(pm.scaled(self.preview.width(), 260, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+
+    def play_selected(self):
+        it = self.list.currentItem()
+        if it:
+            ev = it.data(Qt.UserRole)
+            self.win.open_playback(ev['cam'], ev['start'] - 10)
+
+    def open_folder(self):
+        it = self.list.currentItem()
+        path = os.path.dirname(it.data(Qt.UserRole)['snap']) if it and it.data(Qt.UserRole).get('snap') else str(C.SNAP_DIR)
+        subprocess.Popen(['xdg-open', path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+# ---------------------------------------------------------------- หน้าต่างหลัก
+
+class MainWindow(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        C.ensure_dirs()
+        self.cfg = C.load()
+        self.cams = C.cameras(self.cfg, discover=True)
+        self.cam_by_id = {c['id']: c for c in self.cams}
+        self.setWindowTitle('กล้องวงจรปิด')
+        icon = C.DATA_DIR / 'icon.png'
+        if icon.exists():
+            self.setWindowIcon(QIcon(str(icon)))
+        self.resize(1600, 900)
+        self.layout_n = 0
+        self.page = 0
+        self.zoom: int | None = None
+        self.quality_mode = 'auto'
+        self.popouts: dict[int, PopoutWindow] = {}
+        self.playback = None
+
+        self.grid_host = QWidget()
+        self.grid_host.setStyleSheet('background:#111')
+        self.grid = QGridLayout(self.grid_host)
+        self.grid.setContentsMargins(0, 0, 0, 0)
+        self.grid.setSpacing(2)
+        self.setCentralWidget(self.grid_host)
+        self.tiles = {c['id']: Tile(self, c) for c in self.cams}
+
+        self._toolbar()
+        self.events = EventsPanel(self)
+        self.dock = QDockWidget('เหตุการณ์', self)
+        self.dock.setObjectName('events')
+        self.dock.setWidget(self.events)
+        self.dock.setMinimumWidth(330)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.dock)
+
+        self.engine_label = QLabel('engine: กำลังเชื่อมต่อ…')
+        self.statusBar().addPermanentWidget(self.engine_label)
+        self.client = EngineClient(self)
+        self.client.message.connect(self.on_engine)
+        self.client.connectedChanged.connect(self.on_engine_conn)
+        self.badge_timer = QTimer(self, interval=1000, timeout=self._refresh_badges)
+        self.badge_timer.start()
+        self.relayout()
+
+    # ----- แถบเครื่องมือ
+
+    def _toolbar(self):
+        tb = QToolBar('หลัก')
+        tb.setObjectName('main')
+        tb.setMovable(False)
+        self.addToolBar(tb)
+        self.layout_box = QComboBox()
+        for name, n in LAYOUTS:
+            self.layout_box.addItem(name, n)
+        self.layout_box.currentIndexChanged.connect(lambda: self.set_layout(self.layout_box.currentData()))
+        tb.addWidget(self.layout_box)
+        self.prev_act = tb.addAction('◀', lambda: self.set_page(self.page - 1))
+        self.page_label = QLabel(' 1/1 ')
+        tb.addWidget(self.page_label)
+        self.next_act = tb.addAction('▶', lambda: self.set_page(self.page + 1))
+        tb.addSeparator()
+        self.q_box = QComboBox()
+        for name, q in QUALITY:
+            self.q_box.addItem(name, q)
+        self.q_box.currentIndexChanged.connect(lambda: self.set_quality(self.q_box.currentData()))
+        tb.addWidget(self.q_box)
+        self.boxes_chk = QCheckBox('แสดงกรอบตรวจจับ')
+        self.boxes_chk.setChecked(bool(self.cfg['live'].get('show_boxes', True)))
+        tb.addWidget(self.boxes_chk)
+        tb.addSeparator()
+        tb.addAction('⏮ ย้อนดู', lambda: self.open_playback(None, None))
+        a = QAction('เหตุการณ์', self, checkable=True, checked=True)
+        a.toggled.connect(lambda on: self.dock.setVisible(on))
+        tb.addAction(a)
+        self.events_act = a
+        full = QAction('เต็มจอ', self)
+        full.setShortcut(QKeySequence(Qt.Key_F11))
+        full.triggered.connect(self.toggle_full)
+        tb.addAction(full)
+        self.addAction(full)
+        esc = QAction(self)
+        esc.setShortcut(QKeySequence(Qt.Key_Escape))
+        esc.triggered.connect(self.on_escape)
+        self.addAction(esc)
+        for i in range(1, 10):
+            act = QAction(self)
+            act.setShortcut(QKeySequence(str(i)))
+            act.triggered.connect(lambda _=False, n=i: self.zoom_index(n))
+            self.addAction(act)
+        for key, d in ((Qt.Key_PageUp, -1), (Qt.Key_PageDown, 1)):
+            act = QAction(self)
+            act.setShortcut(QKeySequence(key))
+            act.triggered.connect(lambda _=False, d=d: self.set_page(self.page + d))
+            self.addAction(act)
+
+    # ----- จัดตาราง
+
+    def per_page(self) -> int:
+        if self.zoom is not None:
+            return 1
+        if self.layout_n:
+            return self.layout_n
+        n = len(self.cams)
+        return max(1, math.ceil(math.sqrt(n)) ** 2)
+
+    def relayout(self):
+        for t in self.tiles.values():
+            self.grid.removeWidget(t)
+        if self.zoom is not None:
+            visible = [self.zoom]
+        else:
+            pp = self.per_page()
+            pages = max(1, math.ceil(len(self.cams) / pp))
+            self.page = max(0, min(self.page, pages - 1))
+            visible = [c['id'] for c in self.cams[self.page * pp:(self.page + 1) * pp]]
+            self.page_label.setText(f' {self.page + 1}/{pages} ')
+        if self.zoom is not None:
+            cols = rows = 1
+        elif self.layout_n == 0:
+            cols = max(1, math.ceil(math.sqrt(len(visible))))
+            rows = max(1, math.ceil(len(visible) / cols))
+        else:
+            cols = rows = max(1, round(math.sqrt(self.layout_n)))
+        for r in range(8):
+            self.grid.setRowStretch(r, 1 if r < rows else 0)
+            self.grid.setColumnStretch(r, 1 if r < cols else 0)
+        single = len(visible) == 1
+        for i, cid in enumerate(visible):
+            self.grid.addWidget(self.tiles[cid], i // cols, i % cols)
+        for cid, t in self.tiles.items():
+            if cid in visible:
+                t.show()
+                t.start(self._quality_for(single))
+            else:
+                t.halt()
+                t.hide()
+
+    def _quality_for(self, single: bool) -> str:
+        if self.quality_mode != 'auto':
+            return self.quality_mode
+        return self.cfg['live']['single_quality'] if single else self.cfg['live']['grid_quality']
+
+    def set_layout(self, n):
+        self.layout_n = n
+        self.zoom = None
+        self.page = 0
+        self.relayout()
+
+    def set_page(self, p):
+        if self.zoom is None:
+            self.page = p
+            self.relayout()
+
+    def set_quality(self, q):
+        self.quality_mode = q
+        self.relayout()
+
+    def toggle_zoom(self, cid):
+        self.zoom = None if self.zoom == cid else cid
+        self.relayout()
+
+    def zoom_index(self, n):
+        if 0 < n <= len(self.cams):
+            self.toggle_zoom(self.cams[n - 1]['id'])
+
+    def on_escape(self):
+        if self.zoom is not None:
+            self.toggle_zoom(self.zoom)
+        elif self.isFullScreen():
+            self.toggle_full()
+
+    def toggle_full(self):
+        if self.isFullScreen():
+            self.showNormal()
+            self.menuBar().setVisible(True)
+            for tb in self.findChildren(QToolBar):
+                tb.setVisible(True)
+            self.dock.setVisible(self.events_act.isChecked())
+            self.statusBar().setVisible(True)
+        else:
+            for tb in self.findChildren(QToolBar):
+                tb.setVisible(False)
+            self.dock.setVisible(False)
+            self.statusBar().setVisible(False)
+            self.showFullScreen()
+
+    # ----- เมนูคลิกขวาที่ภาพ
+
+    def tile_menu(self, tile: Tile, pos):
+        cam = tile.cam
+        m = QMenu(self)
+        zoom = m.addAction('ย่อกลับ' if self.zoom == cam['id'] else 'ขยายเต็มพื้นที่')
+        pop = m.addAction('เปิดหน้าต่างแยก')
+        pb = m.addAction('ย้อนดูกล้องนี้') if cam.get('channel') else None
+        shot = m.addAction('บันทึกภาพ')
+        m.addSeparator()
+        zone = m.addAction('ตั้งพื้นที่ไม่ตรวจจับ…')
+        m.addSeparator()
+        info = m.addAction(f"สตรีม: {'HD (main)' if tile.quality == 'hd' else 'SD (sub)'}")
+        info.setEnabled(False)
+        a = m.exec(pos)
+        if a is zoom:
+            self.toggle_zoom(cam['id'])
+        elif a is pop:
+            self.open_popout(cam)
+        elif pb is not None and a is pb:
+            self.open_playback(cam['id'], time.time() - 300)
+        elif a is shot:
+            save_screenshot(self, tile, cam['name'], time.time())
+        elif a is zone:
+            self.edit_zones(tile)
+
+    def open_popout(self, cam):
+        w = self.popouts.get(cam['id'])
+        if not w:
+            w = self.popouts[cam['id']] = PopoutWindow(self, cam)
+        w.show()
+        w.raise_()
+        w.activateWindow()
+
+    def edit_zones(self, tile: Tile):
+        cam = tile.cam
+        pm = QPixmap()
+        try:
+            img = tile.mpv.screenshot_raw('video')
+            from PIL.ImageQt import ImageQt
+            pm = QPixmap.fromImage(ImageQt(img.convert('RGB')))
+        except Exception:  # noqa: BLE001
+            pass
+        if pm.isNull():
+            pm = QPixmap(960, 540)
+            pm.fill(QColor('#333'))
+        dlg = ZoneDialog(self, cam, pm, cam.get('detect', True))
+        if dlg.exec() != QDialog.Accepted:
+            return
+        cfg = C.load()
+        st = cfg.setdefault('camera_settings', {})
+        st[str(cam['id'])] = {'detect': dlg.detect.isChecked(), 'ignore': dlg.canvas.zones}
+        C.save(cfg)   # engine เห็นไฟล์เปลี่ยนแล้วเริ่มใหม่เอง
+        cam['ignore'] = dlg.canvas.zones
+        cam['detect'] = dlg.detect.isChecked()
+        self.cfg = cfg
+        tile.set_zones(cam['ignore'])
+        QTimer.singleShot(4000, lambda: tile.set_zones([]))   # แสดงกรอบให้เห็นครู่หนึ่ง
+        self.statusBar().showMessage('บันทึกพื้นที่แล้ว — engine กำลังเริ่มใหม่', 6000)
+
+    def open_playback(self, cam_id, ts):
+        from .playback import PlaybackWindow
+        if self.playback is None or not self.playback.isVisible():
+            self.playback = PlaybackWindow(self.cfg, self.cams)
+        self.playback.show()
+        self.playback.raise_()
+        self.playback.activateWindow()
+        if cam_id is not None and ts is not None:
+            self.playback.open_at(cam_id, ts)
+
+    # ----- ข้อมูลจาก engine
+
+    def on_engine_conn(self, on):
+        self.engine_label.setText('engine: เชื่อมต่อแล้ว' if on else 'engine: ไม่ได้ทำงาน (systemctl --user start cctv-engine)')
+        self.engine_label.setStyleSheet('' if on else 'color:#e66')
+
+    def on_engine(self, m: dict):
+        t = m.get('type')
+        if t == 'det':
+            tile = self.tiles.get(m['cam'])
+            boxes = m['boxes'] if self.boxes_chk.isChecked() else []
+            if tile and tile.isVisible() and (boxes or tile.boxes):
+                tile.set_boxes(boxes)
+            pw = self.popouts.get(m['cam'])
+            if pw and (boxes or pw.view.boxes):
+                pw.set_boxes(boxes)
+            if m['boxes'] and tile:
+                tile.person_until = time.monotonic() + 3
+                tile.update_title()
+        elif t in ('status', 'motion'):
+            tile = self.tiles.get(m['cam'])
+            if tile:
+                tile.status['online' if t == 'status' else 'motion'] = m.get('online') if t == 'status' else m['active']
+                tile.update_title()
+        elif t in ('hello', 'stats'):
+            for cid, st in (m.get('status') or {}).items():
+                tile = self.tiles.get(int(cid))
+                if tile:
+                    tile.status.update(st)
+            if t == 'stats' and m.get('detect_ms'):
+                self.engine_label.setText(f"engine: เชื่อมต่อแล้ว · AI {m['detect_ms']:.0f} ms/ภาพ")
+            if t == 'hello':
+                self.engine_label.setText(f"engine: เชื่อมต่อแล้ว · โมเดล {m.get('detector') or 'ปิด'}")
+        elif t == 'event':
+            self.events.on_event(m['event'])
+
+    def _refresh_badges(self):
+        for t in self.tiles.values():
+            if t.isVisible():
+                t.update_title()
+
+    def closeEvent(self, e):
+        for w in list(self.popouts.values()):
+            w.close()
+        if self.playback:
+            self.playback.close()
+        for t in self.tiles.values():
+            t.shutdown()
+        super().closeEvent(e)
+
+
+def main():
+    os.environ.setdefault('QT_QPA_PLATFORM', 'xcb')   # mpv ฝังผ่าน X11 window id
+    app = QApplication(sys.argv)
+    import locale
+    locale.setlocale(locale.LC_NUMERIC, 'C')   # QApplication ตั้ง locale ตามระบบ แต่ libmpv ต้องการ C
+    app.setApplicationName('cctv-desktop')
+    app.setDesktopFileName('cctv-desktop')
+    app.setStyle('Fusion')
+    from PySide6.QtGui import QPalette
+    pal = QPalette()
+    for role, col in ((QPalette.Window, '#202226'), (QPalette.WindowText, '#e8e8e8'), (QPalette.Base, '#17181b'),
+                      (QPalette.AlternateBase, '#26282d'), (QPalette.Text, '#e8e8e8'), (QPalette.Button, '#2c2f35'),
+                      (QPalette.ButtonText, '#e8e8e8'), (QPalette.Highlight, '#2f6fb5'),
+                      (QPalette.HighlightedText, '#ffffff'), (QPalette.ToolTipBase, '#2c2f35'),
+                      (QPalette.ToolTipText, '#e8e8e8')):
+        pal.setColor(role, QColor(col))
+    app.setPalette(pal)
+    if not C.CONFIG_FILE.exists():
+        QMessageBox.critical(None, 'ยังไม่ได้ตั้งค่า', f'ไม่พบ {C.CONFIG_FILE}\nรัน install.sh ก่อน')
+        return 1
+    import argparse
+    ap = argparse.ArgumentParser(description='CCTV Desktop')
+    ap.add_argument('--cam', type=int, help='เปิดขยายกล้องหมายเลขนี้')
+    ap.add_argument('--popout', type=int, help='เปิดเฉพาะหน้าต่างแยกของกล้องหมายเลขนี้')
+    ap.add_argument('--playback', type=int, metavar='CAM', help='เปิดหน้าย้อนดูของกล้องหมายเลขนี้ (5 นาทีก่อน)')
+    ap.add_argument('--fullscreen', action='store_true', help='เปิดเต็มจอ')
+    ap.add_argument('--layout', type=int, choices=[0, 1, 4, 9, 16], help='จำนวนจอ (0 = อัตโนมัติ)')
+    args = ap.parse_args(app.arguments()[1:])
+    w = MainWindow()
+    if args.layout is not None:
+        w.layout_box.setCurrentIndex(next(i for i, (_, n) in enumerate(LAYOUTS) if n == args.layout))
+    if args.cam and args.cam in w.tiles:
+        w.toggle_zoom(args.cam)
+    if args.popout and args.popout in w.cam_by_id:
+        for t in w.tiles.values():
+            t.halt()
+        w.open_popout(w.cam_by_id[args.popout])
+        w.popouts[args.popout].destroyed.connect(app.quit)
+        w.popouts[args.popout].setAttribute(Qt.WA_DeleteOnClose)
+    else:
+        w.show()
+        if args.fullscreen:
+            w.toggle_full()
+    if args.playback:
+        w.open_playback(args.playback, time.time() - 300)
+    return app.exec()
+
+
+if __name__ == '__main__':
+    sys.exit(main())

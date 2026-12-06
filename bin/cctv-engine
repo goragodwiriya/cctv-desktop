@@ -1,0 +1,6 @@
+#!/bin/bash
+# ตัวตรวจจับเบื้องหลัง (ปกติรันผ่าน systemctl --user start cctv-engine)
+APP_DIR="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+DATA="${XDG_DATA_HOME:-$HOME/.local/share}/cctv-desktop"
+export PYTHONPATH="$APP_DIR"
+cd "$APP_DIR" && exec "$DATA/venv/bin/python" -m cctv_desktop.engine "$@"

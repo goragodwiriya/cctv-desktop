@@ -1,0 +1,193 @@
+"""ค่าตั้งและตำแหน่งไฟล์ของ CCTV Desktop
+
+- ค่าตั้ง:  ~/.config/cctv-desktop/config.json (สิทธิ์ 600 มีรหัส NVR)
+- ข้อมูล:  ~/.local/share/cctv-desktop (events.db, snaps/, models/, venv/)
+- socket: $XDG_RUNTIME_DIR/cctv-desktop.sock (engine → GUI)
+"""
+from __future__ import annotations
+
+import copy
+import json
+import os
+import pathlib
+import re
+import time
+from urllib.parse import quote
+
+HOME = pathlib.Path.home()
+CONFIG_DIR = pathlib.Path(os.environ.get('XDG_CONFIG_HOME') or HOME / '.config') / 'cctv-desktop'
+DATA_DIR = pathlib.Path(os.environ.get('XDG_DATA_HOME') or HOME / '.local/share') / 'cctv-desktop'
+CONFIG_FILE = CONFIG_DIR / 'config.json'
+SOCKET_PATH = pathlib.Path(os.environ.get('XDG_RUNTIME_DIR') or '/tmp') / 'cctv-desktop.sock'
+DB_PATH = DATA_DIR / 'events.db'
+SNAP_DIR = DATA_DIR / 'snaps'
+MODEL_DIR = DATA_DIR / 'models'
+TMP_DIR = DATA_DIR / 'tmp'
+CHANNELS_CACHE = DATA_DIR / 'channels.json'
+
+DEFAULTS: dict = {
+    'nvr': {
+        'host': '',
+        'username': 'admin',
+        'password': '',
+        'https': 'auto',        # 'auto' | true | false — auto = ตาม redirect ของ NVR
+        'rtsp_port': 554,
+    },
+    # [] = ใช้ทุกช่องของ NVR · หรือระบุเอง เช่น
+    # {"channel": 1, "name": "หน้าบ้าน"}  (ผ่าน NVR)
+    # {"name": "ประตู", "rtsp": "rtsp://user:pass@ip/..", "rtsp_sub": "rtsp://..."}  (กล้องต่อตรง)
+    # ทุกกล้องใส่ "detect": false เพื่อปิดการตรวจจับ และ "ignore": [[x1,y1,x2,y2], ...] (0–1) เพื่อไม่สนใจบางส่วนของภาพ
+    'cameras': [],
+    'channel_names': {},
+    # ตั้งค่ารายกล้อง (ใช้ได้ทั้งโหมดอัตโนมัติและกำหนดเอง) key = หมายเลขกล้อง: {"detect": true, "ignore": [[x1,y1,x2,y2]]}
+    # GUI เขียนส่วนนี้ให้เมื่อวาดพื้นที่ไม่ตรวจ (คลิกขวาที่ภาพกล้อง)
+    'camera_settings': {},
+    'detection': {
+        'enabled': True,
+        'model': 'yolox_s',          # yolox_nano | yolox_tiny | yolox_s | yolox_m (ใหญ่ = แม่นขึ้น ช้าลง)
+        'threads': 6,
+        'classes': ['person'],       # ชื่อคลาส COCO เช่น person, car, motorcycle, dog, cat
+        'score': 0.55,               # ความมั่นใจขั้นต่ำ
+        'detect_fps': 4,             # ตรวจกี่ภาพ/วินาทีต่อกล้อง ระหว่างมีความเคลื่อนไหว
+        'mode': 'motion',            # motion = ตรวจ AI เฉพาะตอนภาพเคลื่อนไหว (ประหยัด) · always = ตลอดเวลา
+        'confirm': 2,                # ต้องเจอกี่ครั้งใน 3 ภาพล่าสุดจึงนับเป็นเหตุการณ์ (กันแจ้งผิด)
+        'motion_threshold': 22,      # ความต่างของพิกเซล (0–255) ที่นับว่าเปลี่ยน
+        'motion_min_area': 0.004,    # สัดส่วนพื้นที่ที่เปลี่ยนขั้นต่ำ
+        'record_motion': True,       # เก็บเหตุการณ์ "ความเคลื่อนไหว" ด้วย (ไม่แจ้งเตือน)
+        'event_gap': 10,             # ไม่เจอเกินกี่วินาทีจึงปิดเหตุการณ์
+    },
+    'notify': {
+        'desktop': True,
+        'telegram_bot_token': '',
+        'telegram_chat_id': '',
+        'kinds': ['person'],         # ประเภทเหตุการณ์ที่แจ้งเตือน (ชื่อคลาส หรือ motion)
+        'cooldown': 60,              # วินาที: กล้องเดิมแจ้งซ้ำได้หลังจากนี้
+        'camera_status': False,      # แจ้งเมื่อกล้องหลุด/กลับมา (ปิดไว้เพราะ cctv-monitor ของเว็บแจ้งอยู่แล้ว)
+    },
+    'live': {
+        'hwdec': 'vaapi,auto-safe',  # ถอดรหัสด้วย GPU (VAAPI) ก่อน ไม่ได้ค่อยให้ mpv เลือกเอง
+        'grid_quality': 'sd',        # คุณภาพเมื่อแสดงหลายกล้อง
+        'single_quality': 'hd',      # คุณภาพเมื่อดูกล้องเดียว/ขยาย/หน้าต่างแยก
+        'low_latency': True,
+        'show_boxes': True,
+    },
+    'retention_days': 30,
+}
+
+
+def redact(text: str) -> str:
+    """ลบ user:pass ออกจาก URL ก่อนลง log"""
+    return re.sub(r'(\w+://)[^/@\s]+@', r'\1***@', text)
+
+
+def config_mtime() -> float:
+    try:
+        return CONFIG_FILE.stat().st_mtime
+    except FileNotFoundError:
+        return 0.0
+
+
+def _merge(base: dict, over: dict) -> dict:
+    out = copy.deepcopy(base)
+    for k, v in (over or {}).items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = _merge(out[k], v)
+        else:
+            out[k] = v
+    return out
+
+
+def load() -> dict:
+    try:
+        user = json.loads(CONFIG_FILE.read_text('utf-8'))
+    except FileNotFoundError:
+        user = {}
+    return _merge(DEFAULTS, user)
+
+
+def save(cfg: dict) -> None:
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = CONFIG_FILE.with_suffix('.tmp')
+    tmp.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), 'utf-8')
+    os.chmod(tmp, 0o600)
+    tmp.replace(CONFIG_FILE)
+
+
+def ensure_dirs() -> None:
+    for d in (DATA_DIR, SNAP_DIR, MODEL_DIR, TMP_DIR):
+        d.mkdir(parents=True, exist_ok=True)
+
+
+# ---------- รายชื่อกล้อง ----------
+
+def nvr_rtsp(cfg: dict, channel: int, subtype: int) -> str:
+    n = cfg['nvr']
+    return (f"rtsp://{quote(n['username'], safe='')}:{quote(n['password'], safe='')}@{n['host']}:{n['rtsp_port']}"
+            f"/cam/realmonitor?channel={channel}&subtype={subtype}")
+
+
+def read_channels_cache() -> dict:
+    try:
+        return json.loads(CHANNELS_CACHE.read_text('utf-8'))
+    except (FileNotFoundError, ValueError):
+        return {}
+
+
+def write_channels_cache(channels: list[int], titles: dict[int, str]) -> None:
+    ensure_dirs()
+    CHANNELS_CACHE.write_text(json.dumps({'list': channels, 'titles': {str(k): v for k, v in titles.items()},
+                                          'ts': int(time.time())}, ensure_ascii=False), 'utf-8')
+
+
+def cameras(cfg: dict, discover: bool = False) -> list[dict]:
+    """คืนรายการกล้อง: {id, name, channel|None, main, sub, detect, ignore}
+
+    id = ลำดับ 1.. (โหมดอัตโนมัติใช้เลขช่อง NVR) · discover=True = ถาม NVR ใหม่ถ้ายังไม่มีแคช
+    """
+    names = {int(k): v for k, v in (cfg.get('channel_names') or {}).items()}
+    out: list[dict] = []
+    if cfg.get('cameras'):
+        for i, c in enumerate(cfg['cameras'], 1):
+            ch = c.get('channel')
+            if ch:
+                main, sub = nvr_rtsp(cfg, int(ch), 0), nvr_rtsp(cfg, int(ch), 1)
+            else:
+                main = c['rtsp']
+                sub = c.get('rtsp_sub') or main
+            out.append({'id': i, 'name': c.get('name') or names.get(ch or 0) or f'กล้อง {i}',
+                        'channel': int(ch) if ch else None, 'main': main, 'sub': sub,
+                        'detect': c.get('detect', True), 'ignore': c.get('ignore') or []})
+        return _apply_settings(cfg, out)
+
+    cache = read_channels_cache()
+    if (not cache.get('list')) and discover and cfg['nvr']['host']:
+        from .nvr import Nvr
+        try:
+            chans, titles = Nvr(cfg).detect_channels()
+            write_channels_cache(chans, titles)
+            cache = read_channels_cache()
+        except Exception:
+            pass
+    chans = cache.get('list') or [1]
+    titles = cache.get('titles') or {}
+    for ch in chans:
+        out.append({'id': ch, 'name': names.get(ch) or titles.get(str(ch)) or f'กล้อง {ch}', 'channel': ch,
+                    'main': nvr_rtsp(cfg, ch, 0), 'sub': nvr_rtsp(cfg, ch, 1), 'detect': True, 'ignore': []})
+    return _apply_settings(cfg, out)
+
+
+def _apply_settings(cfg: dict, cams: list[dict]) -> list[dict]:
+    st = cfg.get('camera_settings') or {}
+    for c in cams:
+        s = st.get(str(c['id'])) or {}
+        if 'detect' in s:
+            c['detect'] = bool(s['detect'])
+        if 'ignore' in s:
+            c['ignore'] = s['ignore'] or []
+    return cams
+
+
+def public_cameras(cams: list[dict]) -> list[dict]:
+    """รายชื่อกล้องแบบไม่มี URL (ส่งผ่าน socket)"""
+    return [{'id': c['id'], 'name': c['name'], 'channel': c['channel'], 'detect': c['detect'], 'ignore': c['ignore']}
+            for c in cams]
