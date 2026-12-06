@@ -27,7 +27,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDateEdit, QD
 from . import config as C
 from .detector import label_th
 from .settings import SettingsDialog, needs_reload, open_nvr_web
-from .widgets import EngineClient, MpvView, apply_pending_on_top, set_on_top
+from .widgets import LIVE_DISCONNECTED, EngineClient, MpvView, apply_pending_on_top, set_on_top
 
 LAYOUTS = [('อัตโนมัติ', 0), ('1 จอ', 1), ('4 จอ', 4), ('9 จอ', 9), ('16 จอ', 16)]
 QUALITY = [('คุณภาพอัตโนมัติ', 'auto'), ('HD ทุกจอ', 'hd'), ('SD ทุกจอ', 'sd')]
@@ -84,8 +84,8 @@ class Tile(MpvView):
             badge = '00C8FF'
         q = ' HD' if self.quality == 'hd' else ''
         self.set_title(f"{self.cam['name']}{q}", badge)
-        if self.status.get('online') is False and not self.playing:
-            self.set_message('กล้องขาดการเชื่อมต่อ')
+        if self.status.get('online') is False and self.url and not self.playing:
+            self.set_message(LIVE_DISCONNECTED)
 
 
 class PopoutWindow(QWidget):

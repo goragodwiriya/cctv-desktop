@@ -18,6 +18,7 @@ locale.setlocale(locale.LC_NUMERIC, 'C')   # libmpv ต้องการ LC_NUM
 import mpv  # noqa: E402
 
 COLOR = {'person': '3C3CFF', 'motion': '00C8FF', 'default': '40FF40'}   # ASS ใช้ BGR
+LIVE_DISCONNECTED = 'ขาดการเชื่อมต่อ — กำลังลองใหม่'
 
 
 def local_to_pts(ts: float) -> float:
@@ -76,10 +77,14 @@ class MpvView(QWidget):
                     rtsp_transport='tcp', network_timeout=10, msg_level='all=error', aid='no', sid='no',
                     keepaspect=True, hr_seek='yes',
                     demuxer_max_back_bytes='50MiB')
-        if live and low_latency:
-            opts.update(profile='low-latency', untimed=True, cache='no', video_sync='audio',
-                        demuxer_lavf_o='fflags=+nobuffer,rtsp_transport=tcp', demuxer_lavf_analyzeduration=0.5)
-        if not live:
+        if live:
+            # FFmpeg ใช้ timeout หน่วยไมโครวินาทีกับ RTSP แม้จะตั้ง network_timeout ของ mpv แล้ว
+            opts['demuxer_lavf_o'] = 'rtsp_transport=tcp,timeout=10000000'
+            if low_latency:
+                opts.update(profile='low-latency', untimed=True, cache='no', video_sync='audio',
+                            demuxer_lavf_analyzeduration=0.5)
+                opts['demuxer_lavf_o'] += ',fflags=+nobuffer'
+        else:
             opts.update(rebase_start_time='no', cache='yes')
         self.mpv = mpv.MPV(**opts)
         self.url = None
@@ -91,7 +96,8 @@ class MpvView(QWidget):
         self.boxes_ts = 0.0
         self.zones: list = []
         self._evt.connect(self._on_evt, Qt.QueuedConnection)
-        self.mpv.event_callback('end-file')(lambda e: self._evt.emit('end', None))
+        self.mpv.event_callback('end-file')(
+            lambda e: self._evt.emit('end', (e.data.reason, e.data.playlist_entry_id)))
         self.mpv.event_callback('playback-restart')(lambda e: self._evt.emit('playing', None))
         self.mpv.observe_property('osd-dimensions', lambda n, v: self._evt.emit('dims', v))
         self._retry = QTimer(self, singleShot=True, timeout=self._reload)
@@ -122,16 +128,24 @@ class MpvView(QWidget):
         self.set_message('')
 
     def _reload(self):
-        if self.url:
-            self.play(self.url, **self._file_opts)
+        if self.url and not self.playing:
+            self.mpv.loadfile(self.url, **self._file_opts)
 
     def _on_evt(self, kind, value):
         if kind == 'end':
+            reason, entry_id = value
+            if not self.url or reason not in (mpv.MpvEventEndFile.EOF, mpv.MpvEventEndFile.ERROR):
+                return
+            # loadfile แทนที่รายการเดิม แต่ Qt อาจเพิ่งส่งเหตุการณ์ของสตรีมก่อนหน้า
+            playlist = self.mpv.playlist
+            if playlist and playlist[0]['id'] != entry_id:
+                return
             self.playing = False
-            if self.live and self.url:
-                self.set_message('ขาดการเชื่อมต่อ — กำลังลองใหม่')
+            if self.live:
+                self.set_message(LIVE_DISCONNECTED)
                 self._retry.start(3000)
-        elif kind == 'playing':
+        elif kind == 'playing' and self.url:
+            self._retry.stop()
             self.playing = True
             if self.message:
                 self.set_message('')
@@ -220,6 +234,9 @@ class MpvView(QWidget):
             self.clicked.emit()
 
     def shutdown(self):
+        self._retry.stop()
+        self.url = None
+        self.playing = False
         try:
             self.mpv.terminate()
         except Exception:  # noqa: BLE001
