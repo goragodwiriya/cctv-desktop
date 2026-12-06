@@ -28,11 +28,12 @@ jobs:
       - name: Build package
         run: packaging/build-deb.sh
 
-      - name: Smoke test (bundled Python imports)
+      - name: Smoke test (install with apt like users do, then import everything)
         run: |
-          mkdir x && dpkg-deb -x dist/*.deb x
-          PYTHONPATH=x/opt/cctv-desktop x/opt/cctv-desktop/python/bin/python3 -c \
-            "import av, onnxruntime, numpy, PIL, requests, PySide6.QtWidgets, PySide6.QtNetwork; import cctv_desktop.config, cctv_desktop.models; print('ok')"
+          sudo apt-get install -y ./dist/*.deb
+          cd / && PYTHONPATH=/opt/cctv-desktop QT_QPA_PLATFORM=offscreen /opt/cctv-desktop/python/bin/python3 -c \
+            "import av, onnxruntime, numpy, PIL, requests, PySide6.QtWidgets, PySide6.QtNetwork; import cctv_desktop.config, cctv_desktop.models, cctv_desktop.settings; print('ok')"
+          test -x /usr/bin/cctv-desktop && test -f /usr/lib/systemd/user/cctv-engine.service
 
       - uses: actions/upload-artifact@v4
         with:
