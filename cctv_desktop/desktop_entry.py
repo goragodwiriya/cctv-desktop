@@ -5,7 +5,7 @@ python -m cctv_desktop.desktop_entry [--pin]
 - ไอคอนลงธีม hicolor (~/.local/share/icons) ชื่อ cctv-desktop → dock/เมนู/taskbar ใช้ไอคอนเดียวกัน
 - ~/.local/share/applications/cctv-desktop.desktop: StartupWMClass=cctv-desktop ตรงกับ WM_CLASS ของหน้าต่าง
   (bin/cctv-desktop ตั้ง RESOURCE_NAME) ทำให้หน้าต่างที่เปิดอยู่รวมกับไอคอนที่ปักไว้
-- คลิกขวาที่ไอคอน: เปิดกล้องแต่ละตัวแบบขยาย / ย้อนดู
+- คลิกขวาที่ไอคอน: เปิดกล้องแต่ละตัวแบบขยาย / ย้อนดู / เว็บ NVR / ตั้งค่า
 - --pin: ปักใน Plank dock · ถ้ามีไอคอนของเว็บเก่า (cctv-viewer) จะแทนที่ในตำแหน่งเดิม
 """
 from __future__ import annotations
@@ -55,13 +55,18 @@ def install_icons():
 def desktop_text() -> str:
     exe = APP_DIR / 'bin' / APP_ID
     try:
-        cams = C.cameras(C.load())
+        cfg = C.load()
+        cams = C.cameras(cfg)
+        web = C.nvr_web_url(cfg)
     except Exception:  # noqa: BLE001
-        cams = []
+        cams, web = [], ''
     def label(name: str) -> str:   # "ดูหน้าบ้าน" แต่ "ดู Rabbit Hole"
         return f'ดู{name}' if name and '\u0e00' <= name[0] <= '\u0e7f' else f'ดู {name}'
     actions = [(f'Cam{c["id"]}', label(c['name']), f'{exe} --cam {c["id"]}') for c in cams[:9]]
     actions.append(('Playback', 'ย้อนดูภาพบันทึก', f'{exe} --playback {cams[0]["id"] if cams else 1}'))
+    if web:
+        actions.append(('NvrWeb', 'เปิดเว็บ NVR', f'xdg-open {web}'))
+    actions.append(('Settings', 'ตั้งค่า', f'{exe} --settings'))
     lines = [
         '[Desktop Entry]',
         'Type=Application',

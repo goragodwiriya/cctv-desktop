@@ -128,6 +128,22 @@ def nvr_rtsp(cfg: dict, channel: int, subtype: int) -> str:
             f"/cam/realmonitor?channel={channel}&subtype={subtype}")
 
 
+def nvr_web_url(cfg: dict) -> str:
+    """หน้าเว็บของ NVR · โหมด auto ใช้ http แล้วให้ NVR redirect ไป https เอง"""
+    n = cfg['nvr']
+    host = (n.get('host') or '').strip()
+    if not host:
+        return ''
+    return f"{'https' if n.get('https') is True else 'http'}://{host}/"
+
+
+def clear_channels_cache() -> None:
+    try:
+        CHANNELS_CACHE.unlink()
+    except FileNotFoundError:
+        pass
+
+
 def read_channels_cache() -> dict:
     try:
         return json.loads(CHANNELS_CACHE.read_text('utf-8'))

@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDateEdit, QD
 
 from . import config as C
 from .detector import label_th
+from .settings import SettingsDialog, needs_reload, open_nvr_web
 from .widgets import EngineClient, MpvView, apply_pending_on_top, set_on_top
 
 LAYOUTS = [('อัตโนมัติ', 0), ('1 จอ', 1), ('4 จอ', 4), ('9 จอ', 9), ('16 จอ', 16)]
@@ -503,6 +504,11 @@ class MainWindow(QMainWindow):
         self.top_act.toggled.connect(self.set_top)
         tb.addAction(self.top_act)
         tb.addAction('⏮ ย้อนดู', lambda: self.open_playback(None, None))
+        web = tb.addAction('🌐 เว็บ NVR', lambda: open_nvr_web(self, self.cfg))
+        web.setToolTip('เปิดหน้าเว็บของ NVR ในเบราว์เซอร์')
+        st = tb.addAction('⚙ ตั้งค่า', self.app.open_settings)
+        st.setShortcut(QKeySequence('Ctrl+,'))
+        st.setToolTip('ตั้งค่า NVR กล้อง การตรวจจับ การแจ้งเตือน (Ctrl+,)')
         a = QAction('เหตุการณ์', self, checkable=True, checked=True)
         a.toggled.connect(lambda on: self.dock.setVisible(on))
         tb.addAction(a)
@@ -858,12 +864,52 @@ class App(QObject):
             w.toggle_full()
         if a.playback:
             w.open_playback(a.playback, time.time() - 300)
+        if a.settings:
+            QTimer.singleShot(0, self.open_settings)
 
     def main_window(self) -> 'MainWindow':
         if self.win is None:
             self.win = MainWindow(self)
             self.win.show()
         return self.win
+
+    # ----- ตั้งค่า
+
+    def open_settings(self):
+        dlg = SettingsDialog(self.win, C.load())
+        if dlg.exec() != QDialog.Accepted:
+            return
+        old, self.cfg = self.cfg, dlg.result_cfg
+        if self.win:
+            self.win.cfg = self.cfg
+            self.win.boxes_chk.setChecked(bool(self.cfg['live'].get('show_boxes', True)))
+            self.win.statusBar().showMessage('บันทึกค่าตั้งแล้ว' + (' — การตรวจจับกำลังเริ่มใหม่'
+                                                                if self.client.connected else ''), 6000)
+        if needs_reload(old, self.cfg):
+            QTimer.singleShot(0, self.reload)   # ออกจาก slot ของหน้าต่างเดิมก่อนค่อยปิดมัน
+
+    def reload(self):
+        """สร้างหน้าต่างภาพสดใหม่ตามค่าตั้งใหม่ (รายชื่อกล้อง/NVR/ตัวเล่นเปลี่ยน) โดยไม่ต้องปิดโปรแกรม"""
+        qapp = QApplication.instance()
+        qapp.setQuitOnLastWindowClosed(False)
+        try:
+            pops = list(self.popouts)
+            had_win = self.win is not None
+            for w in list(self.popouts.values()):
+                w.close()
+            if self.win:
+                self.win.close()
+            self.cfg = C.load()
+            self.cams = C.cameras(self.cfg, discover=True)
+            self.cam_by_id = {c['id']: c for c in self.cams}
+            if had_win or not pops:
+                self.main_window()
+            for cid in pops:
+                if cid in self.cam_by_id:
+                    self.open_popout(cid)
+            update_desktop_entry()
+        finally:
+            qapp.setQuitOnLastWindowClosed(True)
 
     def open_popout(self, cam_id: int, on_top: bool | None = None):
         cam = self.cam_by_id.get(cam_id)
@@ -898,6 +944,16 @@ class App(QObject):
         self.detect.on_quit()
 
 
+def update_desktop_entry():
+    """เมนูคลิกขวาที่ไอคอน (ชื่อกล้อง, ลิงก์เว็บ NVR) ให้ตรงกับค่าตั้งใหม่ — เฉพาะเมื่อเคยติดตั้งแล้ว"""
+    try:
+        from . import desktop_entry
+        if desktop_entry.DESKTOP_FILE.exists():
+            desktop_entry.install_desktop_file()
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def bring_to_front(w: QWidget):
     w.show()
     if w.isMinimized():
@@ -915,6 +971,7 @@ def parse_args(argv: list[str]):
     ap.add_argument('--fullscreen', action='store_true', help='เปิดเต็มจอ')
     ap.add_argument('--on-top', action='store_true', help='ให้หน้าต่างอยู่บนสุดทับโปรแกรมอื่น')
     ap.add_argument('--layout', type=int, choices=[0, 1, 4, 9, 16], help='จำนวนจอ (0 = อัตโนมัติ)')
+    ap.add_argument('--settings', action='store_true', help='เปิดหน้าต่างตั้งค่า')
     return ap.parse_args(argv)
 
 
@@ -948,13 +1005,15 @@ def main():
                       (QPalette.ToolTipText, '#e8e8e8')):
         pal.setColor(role, QColor(col))
     app.setPalette(pal)
-    if not C.CONFIG_FILE.exists():
-        QMessageBox.critical(None, 'ยังไม่ได้ตั้งค่า', f'ไม่พบ {C.CONFIG_FILE}\nรัน install.sh ก่อน')
-        return 1
     argv = app.arguments()[1:]
     args = parse_args(argv)
     if forward_to_running(argv):
         return 0
+    cfg = C.load()
+    if not cfg['nvr']['host'] and not cfg.get('cameras'):   # ครั้งแรก: ตั้งค่าในโปรแกรม ไม่ต้องแก้ไฟล์
+        if SettingsDialog(None, cfg, first_run=True).exec() != QDialog.Accepted:
+            return 1
+        update_desktop_entry()
     ctl = App(app)
     ctl.handle(args)
     return app.exec()

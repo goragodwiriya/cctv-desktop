@@ -56,9 +56,9 @@ if ! grep -q 'libxcb-cursor.so.0' <<<"$LIBS" && [[ ! -e "$DATA/lib/libxcb-cursor
 fi
 grep -q 'libmpv.so.2' <<<"$LIBS" || echo "!! ไม่พบ libmpv — ติดตั้ง: sudo apt install libmpv2"
 
-# 4) ค่าตั้ง: ถ้ายังไม่มี สร้างแม่แบบให้กรอกที่อยู่และรหัส NVR
+# 4) ค่าตั้ง: ถ้ายังไม่มี สร้างไฟล์ว่าง (กรอกที่อยู่และรหัส NVR ในโปรแกรม)
 if [[ ! -s "$CONF_DIR/config.json" ]]; then
-    say "สร้างค่าตั้งเริ่มต้น — แก้ host/username/password ใน $CONF_DIR/config.json"
+    say "สร้างค่าตั้งเริ่มต้น — เปิดโปรแกรมครั้งแรกจะขึ้นหน้าตั้งค่า NVR ให้กรอก"
     (umask 077; printf '{\n  "nvr": {"host": "", "username": "admin", "password": ""}\n}\n' > "$CONF_DIR/config.json")
 fi
 chmod 600 "$CONF_DIR/config.json"
