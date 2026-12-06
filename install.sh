@@ -1,7 +1,8 @@
 #!/bin/bash
 # ติดตั้ง/อัปเดต CCTV Desktop (รันซ้ำได้) — ไม่ต้องใช้ sudo
-#   ./install.sh            ติดตั้งทั้งหมด + เปิด service
-#   ./install.sh --no-service   ไม่ติดตั้ง systemd service
+#   ./install.sh            ติดตั้งทั้งหมด + ปักหมุดใน Plank dock
+#   ./install.sh --no-pin   ไม่ปักหมุด
+# การตรวจจับ (service cctv-engine) ไม่เปิดเอง — เลือกโหมดในแอป: ปิด / ขณะเปิดแอป / ตลอดเวลา
 set -euo pipefail
 
 APP_DIR="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
@@ -10,8 +11,8 @@ CONF_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/cctv-desktop"
 VENV="$DATA/venv"
 MODELS="yolox_s yolox_tiny"
 MODEL_URL="https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0"
-WITH_SERVICE=1
-[[ "${1:-}" == "--no-service" ]] && WITH_SERVICE=0
+PIN=--pin
+[[ "${1:-}" == "--no-pin" ]] && PIN=
 
 say() { printf '\033[1;36m==> %s\033[0m\n' "$*"; }
 mkdir -p "$DATA"/{models,lib,snaps,tmp} "$CONF_DIR"
@@ -62,50 +63,28 @@ if [[ ! -s "$CONF_DIR/config.json" ]]; then
 fi
 chmod 600 "$CONF_DIR/config.json"
 
-# 5) ไอคอน + เมนูโปรแกรม
+# 5) ไอคอน (ธีม hicolor) + เมนูโปรแกรม + ปักหมุดใน dock (แทนไอคอนเว็บเก่าถ้ามี)
 cp -f "$APP_DIR/assets/icon.png" "$DATA/icon.png"
-mkdir -p "$HOME/.local/share/applications"
-cat > "$HOME/.local/share/applications/cctv-desktop.desktop" <<EOF
-[Desktop Entry]
-Type=Application
-Name=กล้องวงจรปิด
-Name[en]=CCTV Desktop
-Comment=ดูกล้องสด ตรวจจับคนและความเคลื่อนไหว ย้อนดูภาพบันทึก
-Exec=$APP_DIR/bin/cctv-desktop
-Icon=$DATA/icon.png
-Terminal=false
-Categories=Video;AudioVideo;Security;
-StartupWMClass=cctv-desktop
-Actions=Playback;
+say "ไอคอนและเมนูโปรแกรม"
+(cd "$APP_DIR" && PYTHONPATH="$APP_DIR" "$VENV/bin/python" -m cctv_desktop.desktop_entry $PIN)
 
-[Desktop Action Playback]
-Name=ย้อนดูภาพบันทึก
-Exec=$APP_DIR/bin/cctv-desktop --playback 1
-EOF
-command -v update-desktop-database >/dev/null && update-desktop-database -q "$HOME/.local/share/applications" || true
-
-# 6) engine เป็น systemd user service (ทำงานตลอด แม้ปิดหน้าต่างหรือยังไม่ล็อกอิน — ต้องเปิด linger)
-if [[ $WITH_SERVICE == 1 ]]; then
-    say "ติดตั้ง service cctv-engine"
-    mkdir -p "$HOME/.config/systemd/user"
-    cat > "$HOME/.config/systemd/user/cctv-engine.service" <<EOF
+# 6) service ตรวจจับ (systemd --user) — ติดตั้งไว้ แต่เปิด/ปิดจากในแอป ไม่แตะสถานะเดิม
+mkdir -p "$HOME/.config/systemd/user"
+cat > "$HOME/.config/systemd/user/cctv-engine.service" <<EOF
 [Unit]
 Description=CCTV Desktop engine (ตรวจจับคน/ความเคลื่อนไหว)
 After=network-online.target
 
 [Service]
 ExecStart=$APP_DIR/bin/cctv-engine
-Restart=always
+Restart=on-failure
 RestartSec=5
+TimeoutStopSec=15
 
 [Install]
 WantedBy=default.target
 EOF
-    systemctl --user daemon-reload
-    systemctl --user enable cctv-engine.service >/dev/null
-    systemctl --user restart cctv-engine.service
-    [[ "$(loginctl show-user "$USER" -p Linger 2>/dev/null)" == *yes* ]] || \
-        echo "   (แนะนำ: loginctl enable-linger $USER เพื่อให้ engine ทำงานตั้งแต่เปิดเครื่อง)"
-fi
+systemctl --user daemon-reload
+systemctl --user is-active -q cctv-engine.service && systemctl --user restart cctv-engine.service || true
 
 say "เสร็จแล้ว — เปิดโปรแกรมจากเมนู \"กล้องวงจรปิด\" หรือ $APP_DIR/bin/cctv-desktop"

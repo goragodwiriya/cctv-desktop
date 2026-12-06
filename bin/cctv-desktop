@@ -4,4 +4,5 @@ APP_DIR="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
 DATA="${XDG_DATA_HOME:-$HOME/.local/share}/cctv-desktop"
 export LD_LIBRARY_PATH="$DATA/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"   # libxcb-cursor ที่ Qt ต้องใช้
 export PYTHONPATH="$APP_DIR"
+export RESOURCE_NAME=cctv-desktop   # WM_CLASS ของหน้าต่าง = cctv-desktop ตรงกับ StartupWMClass ใน .desktop
 cd "$APP_DIR" && exec "$DATA/venv/bin/python" -m cctv_desktop.gui "$@"
