@@ -1,0 +1,8 @@
+# ไลบรารีที่รวมไว้ในแพ็กเกจ .deb (PySide6-Essentials = Qt ส่วนหลัก ไม่รวม Addons)
+PySide6-Essentials>=6.8,<6.13
+av>=13
+onnxruntime>=1.18
+numpy>=1.26
+python-mpv>=1.0.6
+pillow>=10
+requests>=2.31

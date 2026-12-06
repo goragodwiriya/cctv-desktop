@@ -1,12 +1,14 @@
-"""ติดตั้งไอคอนและเมนูโปรแกรมแบบแอปเดสก์ท็อปทั่วไป + ปักหมุดใน Plank dock
+"""ติดตั้งไอคอนและเมนูโปรแกรมแบบแอปเดสก์ท็อปทั่วไป (ระดับผู้ใช้ ไม่ต้องใช้ sudo)
 
 python -m cctv_desktop.desktop_entry [--pin]
 
 - ไอคอนลงธีม hicolor (~/.local/share/icons) ชื่อ cctv-desktop → dock/เมนู/taskbar ใช้ไอคอนเดียวกัน
+  (ติดตั้งจาก .deb มีไอคอนในระบบอยู่แล้ว)
 - ~/.local/share/applications/cctv-desktop.desktop: StartupWMClass=cctv-desktop ตรงกับ WM_CLASS ของหน้าต่าง
   (bin/cctv-desktop ตั้ง RESOURCE_NAME) ทำให้หน้าต่างที่เปิดอยู่รวมกับไอคอนที่ปักไว้
+  ไฟล์นี้ทับไฟล์ของระบบ (จาก .deb) เพื่อใส่ชื่อกล้องจริงในเมนูคลิกขวา · TryExec ทำให้หายไปเองถ้าถอนโปรแกรม
 - คลิกขวาที่ไอคอน: เปิดกล้องแต่ละตัวแบบขยาย / ย้อนดู / เว็บ NVR / ตั้งค่า
-- --pin: ปักใน Plank dock · ถ้ามีไอคอนของเว็บเก่า (cctv-viewer) จะแทนที่ในตำแหน่งเดิม
+- --pin: ปักใน Plank dock (ถ้ามี)
 """
 from __future__ import annotations
 
@@ -20,11 +22,10 @@ import sys
 from . import config as C
 
 APP_ID = 'cctv-desktop'
-APP_DIR = pathlib.Path(__file__).resolve().parent.parent
+APP_DIR = C.APP_DIR
 DATA_HOME = pathlib.Path(os.environ.get('XDG_DATA_HOME') or C.HOME / '.local/share')
 DESKTOP_FILE = DATA_HOME / 'applications' / f'{APP_ID}.desktop'
 PLANK_DIR = C.HOME / '.config/plank/dock1/launchers'
-OLD_IDS = ('cctv-viewer',)   # ไอคอนของเว็บ cctv/ เดิม
 
 
 def install_icons():
@@ -100,32 +101,6 @@ def install_desktop_file() -> pathlib.Path:
     return DESKTOP_FILE
 
 
-def user_desktop_dir() -> pathlib.Path | None:
-    try:
-        out = subprocess.run(['xdg-user-dir', 'DESKTOP'], capture_output=True, text=True, timeout=5).stdout.strip()
-        p = pathlib.Path(out)
-        return p if out and p.is_dir() and p != C.HOME else None
-    except (OSError, subprocess.SubprocessError):
-        return None
-
-
-def replace_desktop_shortcut():
-    """ทางลัดบนหน้าจอของเว็บเก่า → ย้ายไปเก็บ แล้ววางทางลัดของแอปใหม่แทน (ถ้ามีของเก่าอยู่เท่านั้น)"""
-    d = user_desktop_dir()
-    if not d:
-        return
-    for old in OLD_IDS:
-        f = d / f'{old}.desktop'
-        if f.exists():
-            C.DATA_DIR.mkdir(parents=True, exist_ok=True)
-            shutil.move(str(f), str(C.DATA_DIR / f'old-{old}.desktop.bak'))
-            new = d / f'{APP_ID}.desktop'
-            shutil.copyfile(DESKTOP_FILE, new)
-            new.chmod(0o755)
-            subprocess.run(['gio', 'set', str(new), 'metadata::trusted', 'true'], check=False,
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-
-
 def _dconf_list(key: str) -> list[str] | None:
     try:
         out = subprocess.run(['dconf', 'read', key], capture_output=True, text=True, timeout=5).stdout.strip()
@@ -140,7 +115,7 @@ def _dconf_list(key: str) -> list[str] | None:
 
 
 def pin_plank():
-    """ปักหมุดใน Plank dock (แทนที่ไอคอนของเว็บเก่าในตำแหน่งเดิม ถ้ามี)"""
+    """ปักหมุดใน Plank dock (ต่อท้ายรายการ)"""
     if not PLANK_DIR.is_dir():
         return 'ไม่พบ Plank dock'
     key = '/net/launchpad/plank/docks/dock1/dock-items'
@@ -150,29 +125,15 @@ def pin_plank():
     item = f'{APP_ID}.dockitem'
     (PLANK_DIR / item).write_text('[PlankDockItemPreferences]\n'
                                   f'Launcher=file://{DESKTOP_FILE}\n', 'utf-8')
-    new_items = []
-    for it in items:
-        if it in {f'{o}.dockitem' for o in OLD_IDS}:
-            if item not in new_items:
-                new_items.append(item)
-        elif it not in new_items:
-            new_items.append(it)
-    if item not in new_items:
-        new_items.append(item)
-    if new_items != items:
-        val = '[' + ', '.join(f"'{x}'" for x in new_items) + ']'
+    if item not in items:
+        val = '[' + ', '.join(f"'{x}'" for x in items + [item]) + ']'
         subprocess.run(['dconf', 'write', key, val], check=False)
-    for o in OLD_IDS:
-        old = PLANK_DIR / f'{o}.dockitem'
-        if old.exists():
-            shutil.move(str(old), str(C.DATA_DIR / f'old-{o}.dockitem.bak'))
     return 'ปักหมุดใน Plank dock แล้ว'
 
 
 def main():
     install_icons()
     path = install_desktop_file()
-    replace_desktop_shortcut()
     print(f'เมนูโปรแกรม: {path}')
     if '--pin' in sys.argv:
         print(pin_plank())

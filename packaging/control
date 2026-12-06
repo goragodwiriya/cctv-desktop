@@ -1,0 +1,17 @@
+Package: cctv-desktop
+Version: @VERSION@
+Section: video
+Priority: optional
+Architecture: amd64
+Installed-Size: @SIZE@
+Depends: libmpv2 | libmpv1, libxcb-cursor0, libxkbcommon-x11-0, libxcb-icccm4, libxcb-image0, libxcb-keysyms1, libxcb-randr0, libxcb-render-util0, libxcb-shape0, libxcb-xkb1, libegl1, libgl1, libfontconfig1, libdbus-1-3
+Recommends: libnotify-bin, xdg-utils, fonts-thai-tlwg
+Maintainer: Goragod Wiriya <2264492+goragodwiriya@users.noreply.github.com>
+Homepage: https://goragodwiriya.github.io/cctv-desktop/
+Description: Low-latency CCTV viewer with AI person detection for Dahua NVRs
+ Desktop app for watching Dahua NVR cameras on Linux: hardware-decoded
+ live view (libmpv/VAAPI), person and motion detection with YOLOX (ONNX
+ Runtime), event list with snapshots, Telegram/desktop alerts, camera
+ offline alerts and playback of NVR recordings.
+ .
+ Python and all Python libraries are bundled under /opt/cctv-desktop.

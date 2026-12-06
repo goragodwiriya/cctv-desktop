@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QCheckBox, QComb
                                QMessageBox, QPushButton, QRadioButton, QSpinBox, QTableWidget, QTableWidgetItem,
                                QTabWidget, QVBoxLayout, QWidget)
 
+from . import __version__, models
 from . import config as C
 from .detector import COCO, label_th
 
@@ -114,9 +115,13 @@ def _checks(names: list[str], checked: list[str], cols: int = 5) -> tuple[QWidge
 
 
 class SettingsDialog(QDialog):
+    dl_progress = Signal(int, int)
+
     def __init__(self, parent, cfg: dict, first_run: bool = False):
         super().__init__(parent)
         self.setWindowTitle('ตั้งค่า — กล้องวงจรปิด')
+        self.dl_progress.connect(self._dl_progress, Qt.QueuedConnection)
+        self.dl_cancel = False
         self.resize(820, 600)
         self.orig = cfg
         self.cfg = copy.deepcopy(cfg)
@@ -140,7 +145,7 @@ class SettingsDialog(QDialog):
             hint.setStyleSheet('color:#e6b84d; font-weight:bold')
             lay.addWidget(hint)
         lay.addWidget(tabs, 1)
-        path = QLabel(f'เก็บที่ {C.CONFIG_FILE} · บันทึกแล้ว engine จะเริ่มใหม่เองภายใน 1 วินาที')
+        path = QLabel(f'CCTV Desktop {__version__} · เก็บที่ {C.CONFIG_FILE} · บันทึกแล้ว engine จะเริ่มใหม่เองภายใน 1 วินาที')
         path.setStyleSheet('color:#9aa0a6')
         row = QHBoxLayout()
         row.addWidget(path, 1)
@@ -388,10 +393,18 @@ class SettingsDialog(QDialog):
         f.addRow(self.ai_on)
         self.model = QComboBox()
         for name, label in MODELS:
-            have = (C.MODEL_DIR / f'{name}.onnx').exists()
-            self.model.addItem(label + ('' if have else ' — ยังไม่ได้ดาวน์โหลด'), name)
+            self.model.addItem(label, name)
         self.model.setCurrentIndex(max(0, self.model.findData(d.get('model'))))
-        f.addRow('โมเดล', self.model)
+        self.dl_btn = QPushButton('ดาวน์โหลด')
+        self.dl_btn.clicked.connect(self._download_model)
+        self.model_status = QLabel('')
+        self.model.currentIndexChanged.connect(self._model_ui)
+        row = QHBoxLayout()
+        row.addWidget(self.model, 1)
+        row.addWidget(self.model_status)
+        row.addWidget(self.dl_btn)
+        f.addRow('โมเดล', row)
+        self._model_ui()
         self.threads = _spin(1, max(1, os.cpu_count() or 4), d.get('threads', 6), ' เธรด')
         f.addRow('จำนวนเธรด AI', self.threads)
         extra = [c for c in d.get('classes') or [] if c not in CLASSES]
@@ -428,6 +441,37 @@ class SettingsDialog(QDialog):
         note.setStyleSheet('color:#9aa0a6')
         f.addRow(note)
         return w
+
+    def _model_ui(self):
+        name = self.model.currentData()
+        have = models.exists(name)
+        self.model_status.setText('✔ พร้อมใช้' if have else f'ยังไม่มี ({models.SIZES_MB[name]} MB)')
+        self.model_status.setStyleSheet('color:#7fd38a' if have else 'color:#e6b84d')
+        self.dl_btn.setVisible(not have)
+
+    def _download_model(self):
+        from PySide6.QtWidgets import QProgressDialog
+        name = self.model.currentData()
+        self.dl_cancel = False
+        self.pd = QProgressDialog(f'กำลังดาวน์โหลด {name}…', 'ยกเลิก', 0, 100, self)
+        self.pd.setWindowTitle('ดาวน์โหลดโมเดล')
+        self.pd.setWindowModality(Qt.WindowModal)
+        self.pd.setMinimumDuration(0)
+        self.pd.canceled.connect(lambda: setattr(self, 'dl_cancel', True))
+        self.pd.show()
+
+        def done(_, err):
+            self.pd.reset()
+            if err and not isinstance(err, InterruptedError):
+                QMessageBox.warning(self, 'ดาวน์โหลดไม่สำเร็จ', str(err))
+            self._model_ui()
+        self.bg.run(lambda: models.download(name, lambda a, b: self.dl_progress.emit(a, b),
+                                            lambda: self.dl_cancel), done)
+
+    def _dl_progress(self, done: int, total: int):
+        if getattr(self, 'pd', None) and total:
+            self.pd.setValue(int(done * 100 / total))
+            self.pd.setLabelText(f'กำลังดาวน์โหลด {done / 1e6:.1f} / {total / 1e6:.1f} MB')
 
     def _classes(self) -> tuple[list[str], list[str]]:
         cls = [n for n, cb in self.class_boxes.items() if cb.isChecked()]
@@ -642,9 +686,9 @@ class SettingsDialog(QDialog):
             if QMessageBox.question(self, 'ยังไม่ได้ใส่ที่อยู่ NVR', 'บันทึกโดยยังไม่มีที่อยู่ NVR ใช่ไหม?') != \
                     QMessageBox.Yes:
                 return
-        if cfg['detection']['enabled'] and not (C.MODEL_DIR / f"{cfg['detection']['model']}.onnx").exists():
-            QMessageBox.warning(self, 'ยังไม่มีโมเดล', f"ยังไม่ได้ดาวน์โหลด {cfg['detection']['model']}\n"
-                                'engine จะตรวจได้เฉพาะความเคลื่อนไหวจนกว่าจะมีไฟล์โมเดล')
+        if cfg['detection']['enabled'] and not models.exists(cfg['detection']['model']):
+            QMessageBox.information(self, 'ยังไม่มีโมเดล', f"ยังไม่ได้ดาวน์โหลด {cfg['detection']['model']}\n"
+                                    'engine จะดาวน์โหลดเองเมื่อเริ่มตรวจจับ (หรือกด "ดาวน์โหลด" ในแท็บตรวจจับ)')
         # NVR เปลี่ยนเครื่องแต่ยังไม่ได้ค้นหากล้องใหม่ → ทิ้งแคชช่องเดิม ให้ค้นใหม่ตอนเปิด
         if cfg['nvr']['host'] != self.orig['nvr'].get('host') and self.refreshed_host != cfg['nvr']['host']:
             C.clear_channels_cache()

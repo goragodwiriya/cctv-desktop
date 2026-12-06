@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CCTV Desktop — ดูกล้องวงจรปิด Dahua NVR บน Linux</title>
+<meta name="description" content="CCTV Desktop: Linux desktop app for Dahua NVRs — low-latency live view, on-device AI person detection, alerts and playback. โปรแกรมดูกล้องวงจรปิดบน Linux ตรวจจับคนด้วย AI แจ้งเตือน ย้อนดูภาพบันทึก">
+<meta property="og:title" content="CCTV Desktop">
+<meta property="og:description" content="Low-latency CCTV viewer with on-device AI person detection for Dahua NVRs on Linux.">
+<meta property="og:image" content="https://goragodwiriya.github.io/cctv-desktop/icon.png">
+<meta name="theme-color" content="#0b1020">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<style>
+  :root {
+    --bg: #0b1020; --bg2: #11182c; --card: #151d33; --line: #243053;
+    --text: #e7ecf5; --muted: #9aa6c0; --accent: #3b82f6; --accent2: #22d3ee; --violet: #6366f1;
+    --radius: 16px;
+    font-family: "Noto Sans Thai", "Noto Sans", "Sarabun", "Segoe UI", system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body { margin: 0; background: var(--bg); color: var(--text); line-height: 1.65; }
+  html[lang="th"] [lang="en"], html[lang="en"] [lang="th"] { display: none !important; }
+  a { color: var(--accent2); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
+
+  nav { position: sticky; top: 0; z-index: 10; backdrop-filter: blur(12px);
+        background: rgba(11, 16, 32, .75); border-bottom: 1px solid rgba(255,255,255,.06); }
+  nav .wrap { display: flex; align-items: center; gap: 20px; height: 60px; }
+  nav .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; color: var(--text); }
+  nav .brand img { width: 30px; height: 30px; }
+  nav .links { margin-left: auto; display: flex; gap: 18px; align-items: center; font-size: 15px; }
+  nav .links a { color: var(--muted); }
+  nav .links a:hover { color: var(--text); text-decoration: none; }
+  .lang { background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: 999px;
+          padding: 4px 12px; cursor: pointer; font: inherit; font-size: 14px; }
+
+  header.hero { position: relative; overflow: hidden; padding: 84px 0 40px; text-align: center; }
+  header.hero::before { content: ""; position: absolute; inset: -40% -20% auto; height: 640px; z-index: -1;
+        background: radial-gradient(closest-side, rgba(59,130,246,.35), transparent),
+                    radial-gradient(closest-side at 70% 40%, rgba(34,211,238,.22), transparent),
+                    radial-gradient(closest-side at 30% 60%, rgba(99,102,241,.25), transparent); }
+  .hero img.logo { width: 112px; height: 112px; filter: drop-shadow(0 18px 30px rgba(37, 99, 235, .45)); }
+  .hero h1 { font-size: clamp(36px, 6vw, 60px); line-height: 1.1; margin: 18px 0 10px; letter-spacing: -.5px; }
+  .hero h1 .grad { background: linear-gradient(90deg, var(--accent2), var(--accent), var(--violet));
+                   -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .hero p.lead { font-size: clamp(17px, 2.2vw, 21px); color: var(--muted); max-width: 760px; margin: 0 auto 30px; }
+  .cta { display: flex; gap: 14px; justify-content: center; flex-wrap: wrap; }
+  .btn { display: inline-flex; align-items: center; gap: 10px; padding: 13px 22px; border-radius: 12px;
+         font-weight: 600; font-size: 16px; border: 1px solid var(--line); color: var(--text); background: var(--card); }
+  .btn:hover { text-decoration: none; border-color: #3a4a7a; }
+  .btn.primary { background: linear-gradient(135deg, var(--accent2), var(--accent) 45%, var(--violet)); border: 0; color: #fff;
+                 box-shadow: 0 10px 30px rgba(59, 130, 246, .35); }
+  .btn svg { width: 20px; height: 20px; }
+  .meta { margin-top: 16px; color: var(--muted); font-size: 14px; }
+
+  .shot { margin: 46px auto 0; max-width: 1040px; border-radius: 14px; overflow: hidden;
+          box-shadow: 0 40px 80px rgba(0,0,0,.55), 0 0 0 1px rgba(255,255,255,.07); }
+  .shot img { display: block; width: 100%; height: auto; }
+  .caption { text-align: center; color: var(--muted); font-size: 13px; margin-top: 10px; }
+
+  section { padding: 76px 0 10px; }
+  section h2 { font-size: clamp(26px, 3.6vw, 36px); margin: 0 0 8px; text-align: center; }
+  section p.sub { text-align: center; color: var(--muted); margin: 0 auto 38px; max-width: 700px; }
+
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 18px; }
+  .card { background: linear-gradient(180deg, var(--card), var(--bg2)); border: 1px solid var(--line);
+          border-radius: var(--radius); padding: 22px; }
+  .card .ico { width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center; margin-bottom: 12px;
+               background: linear-gradient(135deg, rgba(34,211,238,.18), rgba(99,102,241,.22)); font-size: 22px; }
+  .card h3 { margin: 0 0 6px; font-size: 18px; }
+  .card p { margin: 0; color: var(--muted); font-size: 15px; }
+
+  .steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 18px; }
+  .steps .card h3 { display: flex; align-items: center; gap: 10px; }
+  .num { width: 28px; height: 28px; border-radius: 50%; display: inline-grid; place-items: center; font-size: 14px;
+         background: var(--accent); color: #fff; flex: none; }
+  pre { background: #070b16; border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; overflow-x: auto;
+        font: 14px/1.6 "JetBrains Mono", "Fira Code", ui-monospace, monospace; color: #cfe3ff; margin: 12px 0 0; }
+  code { font-family: "JetBrains Mono", "Fira Code", ui-monospace, monospace; font-size: .92em;
+         background: rgba(255,255,255,.06); padding: 1px 6px; border-radius: 6px; }
+  pre code { background: none; padding: 0; }
+  .steps pre { white-space: pre-wrap; word-break: break-all; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 15px; }
+  th, td { text-align: left; padding: 11px 14px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; }
+  .tablecard { padding: 6px 8px; overflow-x: auto; }
+
+  .arch { display: grid; grid-template-columns: 1fr auto 1fr auto 1fr; align-items: center; gap: 12px; }
+  .arch .box { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 18px; text-align: center; }
+  .arch .box b { display: block; font-size: 17px; }
+  .arch .box span { color: var(--muted); font-size: 14px; }
+  .arch .arrow { color: var(--accent2); font-size: 26px; text-align: center; }
+  .arch .arrow small { display: block; color: var(--muted); font-size: 12px; }
+  @media (max-width: 820px) { .arch { grid-template-columns: 1fr; } .arch .arrow { transform: rotate(90deg); }
+    .arch .arrow small { transform: rotate(-90deg); } nav .links a.hide-sm { display: none; } }
+
+  .faq details { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 18px; margin-bottom: 10px; }
+  .faq summary { cursor: pointer; font-weight: 600; }
+  .faq details p { color: var(--muted); margin: 10px 0 0; }
+
+  footer { margin-top: 80px; padding: 30px 0 40px; border-top: 1px solid var(--line); color: var(--muted); font-size: 14px; }
+  footer .wrap { display: flex; flex-wrap: wrap; gap: 12px 24px; justify-content: space-between; }
+</style>
+</head>
+<body>
+
+<nav>
+  <div class="wrap">
+    <a class="brand" href="#"><img src="icon.svg" alt="">CCTV Desktop</a>
+    <div class="links">
+      <a class="hide-sm" href="#features"><span lang="th">ความสามารถ</span><span lang="en">Features</span></a>
+      <a class="hide-sm" href="#install"><span lang="th">ติดตั้ง</span><span lang="en">Install</span></a>
+      <a class="hide-sm" href="#faq">FAQ</a>
+      <a href="https://github.com/goragodwiriya/cctv-desktop">GitHub</a>
+      <button class="lang" id="langBtn" type="button" aria-label="Switch language"><span lang="th">EN</span><span lang="en">ไทย</span></button>
+    </div>
+  </div>
+</nav>
+
+<header class="hero">
+  <div class="wrap">
+    <img class="logo" src="icon.svg" alt="CCTV Desktop icon">
+    <h1>
+      <span lang="th">ดูกล้องวงจรปิดบน Linux<br><span class="grad">ลื่น ไว ฉลาด</span></span>
+      <span lang="en">Your Dahua NVR on Linux,<br><span class="grad">fast and smart</span></span>
+    </h1>
+    <p class="lead">
+      <span lang="th">ภาพสดหน่วงต่ำด้วย GPU ตรวจจับคนด้วย AI บนเครื่องของคุณเอง แจ้งเตือนผ่าน Telegram และย้อนดูภาพบันทึกจาก NVR ได้ในโปรแกรมเดียว</span>
+      <span lang="en">Low-latency, GPU-decoded live view, on-device AI person detection, Telegram alerts and NVR playback — in one native app.</span>
+    </p>
+    <div class="cta">
+      <a class="btn primary" href="https://github.com/goragodwiriya/cctv-desktop/releases/latest">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 19h16"/></svg>
+        <span lang="th">ดาวน์โหลด .deb</span><span lang="en">Download .deb</span>
+      </a>
+      <a class="btn" href="https://github.com/goragodwiriya/cctv-desktop">
+        <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.53-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.71 1.26 3.37.96.1-.75.4-1.26.73-1.55-2.56-.29-5.25-1.28-5.25-5.7 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.43-2.7 5.4-5.27 5.69.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5Z"/></svg>
+        <span lang="th">ซอร์สโค้ด</span><span lang="en">Source code</span>
+      </a>
+    </div>
+    <div class="meta">
+      <span lang="th">ฟรีและโอเพนซอร์ส (MIT) · Ubuntu 22.04+, Debian 12+, Linux Mint 21+ · หน้าจอโปรแกรมเป็นภาษาไทย</span>
+      <span lang="en">Free and open source (MIT) · Ubuntu 22.04+, Debian 12+, Linux Mint 21+ · UI language: Thai</span>
+    </div>
+    <div class="shot"><img src="screenshot.svg" width="1200" height="650" alt="CCTV Desktop main window"></div>
+    <div class="caption"><span lang="th">ภาพประกอบหน้าจอหลัก: ตารางกล้อง กรอบตรวจจับ และแผงเหตุการณ์</span><span lang="en">Illustration of the main window: camera grid, detection boxes and the events panel</span></div>
+  </div>
+</header>
+
+<section id="features">
+  <div class="wrap">
+    <h2><span lang="th">ทำอะไรได้บ้าง</span><span lang="en">Features</span></h2>
+    <p class="sub"><span lang="th">ออกแบบมาให้เปิดทิ้งไว้ทั้งวันได้ โดยใช้ CPU น้อยที่สุด</span><span lang="en">Built to stay open all day while using as little CPU as possible.</span></p>
+    <div class="grid">
+      <div class="card"><div class="ico">⚡</div>
+        <h3><span lang="th">ภาพสดหน่วงต่ำ</span><span lang="en">Low-latency live view</span></h3>
+        <p><span lang="th">ถอดรหัสด้วย GPU (libmpv + VAAPI) ต่อ RTSP ตรง ตารางใช้ SD ดูกล้องเดียวสลับเป็น HD อัตโนมัติ</span><span lang="en">GPU decoding (libmpv + VAAPI) straight from RTSP. SD in the grid, HD automatically when you zoom in.</span></p></div>
+      <div class="card"><div class="ico">🧠</div>
+        <h3><span lang="th">AI ตรวจจับบนเครื่อง</span><span lang="en">On-device AI</span></h3>
+        <p><span lang="th">YOLOX บน ONNX Runtime ตรวจคน รถ สัตว์ ไม่ส่งภาพขึ้นคลาวด์ และตรวจเฉพาะตอนมีความเคลื่อนไหว</span><span lang="en">YOLOX on ONNX Runtime detects people, vehicles and animals. No cloud, and inference only runs on motion.</span></p></div>
+      <div class="card"><div class="ico">🔔</div>
+        <h3><span lang="th">แจ้งเตือนทันที</span><span lang="en">Instant alerts</span></h3>
+        <p><span lang="th">แจ้งบนเดสก์ท็อปและ Telegram พร้อมภาพ รวมถึงแจ้งเมื่อกล้องหลุดและกลับมา</span><span lang="en">Desktop and Telegram notifications with a snapshot, plus camera offline/online alerts.</span></p></div>
+      <div class="card"><div class="ico">🗂️</div>
+        <h3><span lang="th">รายการเหตุการณ์</span><span lang="en">Event timeline</span></h3>
+        <p><span lang="th">ภาพนิ่งทุกเหตุการณ์ กรองตามกล้อง ประเภท และวันที่ ดับเบิลคลิกเพื่อดูภาพบันทึกช่วงนั้น</span><span lang="en">Snapshots for every event, filtered by camera, type and date. Double-click to watch the recording.</span></p></div>
+      <div class="card"><div class="ico">⏮️</div>
+        <h3><span lang="th">ย้อนดูภาพบันทึก</span><span lang="en">NVR playback</span></h3>
+        <p><span lang="th">ดึงไฟล์จาก NVR มาเล่นพร้อมแถบเวลาซูมได้ แม่นยำถึงวินาที</span><span lang="en">Plays NVR recordings with a zoomable timeline, accurate to the second.</span></p></div>
+      <div class="card"><div class="ico">🚫</div>
+        <h3><span lang="th">พื้นที่ไม่ตรวจจับ</span><span lang="en">Ignore zones</span></h3>
+        <p><span lang="th">ลากกรอบตัดถนนหรือต้นไม้ที่ไหวออก ลดการแจ้งเตือนผิด</span><span lang="en">Draw rectangles over streets or swaying trees to cut false alarms.</span></p></div>
+      <div class="card"><div class="ico">⚙️</div>
+        <h3><span lang="th">ตั้งค่าในโปรแกรม</span><span lang="en">Settings in the app</span></h3>
+        <p><span lang="th">ไม่ต้องแก้ไฟล์ ทดสอบการเชื่อมต่อ NVR ดาวน์โหลดโมเดล และหา Chat ID ของ Telegram ได้ในคลิกเดียว</span><span lang="en">No config files. Test the NVR connection, download models and fetch your Telegram chat ID in one click.</span></p></div>
+      <div class="card"><div class="ico">📌</div>
+        <h3><span lang="th">ใช้งานสะดวก</span><span lang="en">Desktop-friendly</span></h3>
+        <p><span lang="th">หน้าต่างแยกต่อกล้องลอยบนสุด จำมุมมองล่าสุด เปิดกล้องหรือเว็บ NVR จากเมนูคลิกขวาที่ไอคอน</span><span lang="en">Always-on-top pop-outs, remembers your last view, open a camera or the NVR web UI from the dock menu.</span></p></div>
+    </div>
+  </div>
+</section>
+
+<section id="install">
+  <div class="wrap">
+    <h2><span lang="th">ติดตั้งใน 3 ขั้นตอน</span><span lang="en">Install in 3 steps</span></h2>
+    <p class="sub"><span lang="th">แพ็กเกจ .deb รวม Python และไลบรารีทั้งหมดไว้แล้ว ไม่ต้องใช้ pip</span><span lang="en">The .deb bundles Python and every library it needs — no pip involved.</span></p>
+    <div class="steps">
+      <div class="card">
+        <h3><span class="num">1</span><span lang="th">ดาวน์โหลด</span><span lang="en">Download</span></h3>
+        <p><span lang="th">ไฟล์ <code>cctv-desktop_*_amd64.deb</code> จากหน้า</span><span lang="en">Get <code>cctv-desktop_*_amd64.deb</code> from</span>
+          <a href="https://github.com/goragodwiriya/cctv-desktop/releases/latest">Releases</a></p>
+      </div>
+      <div class="card">
+        <h3><span class="num">2</span><span lang="th">ติดตั้ง</span><span lang="en">Install</span></h3>
+        <pre><code>sudo apt install ./cctv-desktop_*_amd64.deb</code></pre>
+      </div>
+      <div class="card">
+        <h3><span class="num">3</span><span lang="th">เปิดโปรแกรม</span><span lang="en">Launch</span></h3>
+        <p><span lang="th">เปิด "กล้องวงจรปิด" จากเมนู ครั้งแรกจะขึ้นหน้าตั้งค่าให้กรอกที่อยู่และรหัส NVR แล้วกด "ทดสอบการเชื่อมต่อ"</span><span lang="en">Open "CCTV Desktop" from the menu. The first run asks for the NVR address and password — press "Test connection".</span></p>
+      </div>
+    </div>
+    <div class="card" style="margin-top:18px">
+      <h3><span lang="th">หรือติดตั้งจากซอร์สโค้ด (ไม่ต้องใช้ sudo)</span><span lang="en">Or install from source (no sudo)</span></h3>
+      <pre><code>git clone https://github.com/goragodwiriya/cctv-desktop.git
+cd cctv-desktop && ./install.sh</code></pre>
+    </div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="wrap">
+    <h2><span lang="th">ทำงานอย่างไร</span><span lang="en">How it works</span></h2>
+    <p class="sub"><span lang="th">งานหนักทั้งหมดรันในไลบรารี native ส่วน Python ทำหน้าที่ประสานงาน</span><span lang="en">All heavy lifting happens in native libraries; Python just orchestrates.</span></p>
+    <div class="arch">
+      <div class="box"><b>Dahua NVR</b><span>RTSP · HTTP CGI</span></div>
+      <div class="arrow">→<small>sub-stream</small></div>
+      <div class="box"><b>cctv-engine</b><span lang="th">systemd --user · PyAV + ONNX Runtime<br>ความเคลื่อนไหว · AI · เหตุการณ์ · แจ้งเตือน</span><span lang="en">systemd --user · PyAV + ONNX Runtime<br>motion · AI · events · alerts</span></div>
+      <div class="arrow">→<small>Unix socket</small></div>
+      <div class="box"><b>cctv-desktop</b><span lang="th">Qt (PySide6) + libmpv<br>ภาพสด HD/SD · ย้อนดู · ตั้งค่า</span><span lang="en">Qt (PySide6) + libmpv<br>HD/SD live view · playback · settings</span></div>
+    </div>
+    <div class="card tablecard" style="margin-top:26px">
+      <table>
+        <thead><tr><th><span lang="th">โหมดตรวจจับ</span><span lang="en">Detection mode</span></th><th><span lang="th">ทำงานอย่างไร</span><span lang="en">Behaviour</span></th></tr></thead>
+        <tbody>
+          <tr><td><span lang="th">ปิด</span><span lang="en">Off</span></td><td><span lang="th">ดูกล้องอย่างเดียว ไม่มีอะไรทำงานเบื้องหลัง</span><span lang="en">View only, nothing runs in the background</span></td></tr>
+          <tr><td><span lang="th">ขณะเปิดแอป</span><span lang="en">While the app is open</span></td><td><span lang="th">ตรวจจับเฉพาะตอนเปิดโปรแกรม</span><span lang="en">Detects only while the window is open</span></td></tr>
+          <tr><td><span lang="th">ตลอดเวลา</span><span lang="en">Always</span></td><td><span lang="th">ตรวจจับและแจ้งเตือนแม้ปิดโปรแกรม เริ่มเองตอนเข้าระบบ</span><span lang="en">Keeps detecting and alerting after closing the app; starts at login</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section id="faq" class="faq">
+  <div class="wrap">
+    <h2>FAQ</h2>
+    <p class="sub"></p>
+    <details><summary><span lang="th">ใช้กับ NVR ยี่ห้ออื่นได้ไหม</span><span lang="en">Does it work with other NVR brands?</span></summary>
+      <p><span lang="th">พัฒนาและทดสอบกับ Dahua NVR เครื่องบันทึกที่ใช้เฟิร์มแวร์ของ Dahua (OEM) น่าจะใช้ได้ ส่วนกล้อง RTSP ทั่วไปเพิ่มแบบ "กำหนดเอง" ในหน้าตั้งค่าได้ (ดูภาพสดและตรวจจับได้ แต่ย้อนดูภาพบันทึกไม่ได้)</span><span lang="en">It is developed and tested against Dahua NVRs; OEM recorders running Dahua firmware should work. Any RTSP camera can be added in "custom" camera mode (live view and detection, but no playback).</span></p></details>
+    <details><summary><span lang="th">ภาพจากกล้องถูกส่งออกไปที่ไหนไหม</span><span lang="en">Is any video sent to the cloud?</span></summary>
+      <p><span lang="th">ไม่ ภาพและการตรวจจับอยู่ในเครื่องทั้งหมด ยกเว้นถ้าเปิดแจ้งเตือน Telegram เอง ภาพนิ่งของเหตุการณ์จะถูกส่งไปที่แชตของคุณ</span><span lang="en">No. Video and detection stay on your machine. Only if you enable Telegram alerts, event snapshots are sent to your own chat.</span></p></details>
+    <details><summary><span lang="th">ต้องใช้เครื่องแรงแค่ไหน</span><span lang="en">What hardware do I need?</span></summary>
+      <p><span lang="th">ภาพสดถอดรหัสด้วย GPU (Intel/AMD ผ่าน VAAPI) จึงเบามาก การตรวจจับใช้ CPU เฉพาะตอนมีความเคลื่อนไหว ถ้าเครื่องช้า เลือกโมเดล yolox_tiny หรือ yolox_nano ในหน้าตั้งค่า</span><span lang="en">Live view is GPU-decoded (Intel/AMD via VAAPI), so it is light. Detection uses the CPU only on motion; on slower machines pick yolox_tiny or yolox_nano in settings.</span></p></details>
+    <details><summary><span lang="th">ค่าตั้งและข้อมูลเก็บไว้ที่ไหน</span><span lang="en">Where are settings and data stored?</span></summary>
+      <p><span lang="th">ค่าตั้งอยู่ที่ <code>~/.config/cctv-desktop/config.json</code> (สิทธิ์ 600 เพราะมีรหัส NVR) เหตุการณ์ ภาพนิ่ง และโมเดลอยู่ที่ <code>~/.local/share/cctv-desktop/</code></span><span lang="en">Settings in <code>~/.config/cctv-desktop/config.json</code> (mode 600, it holds the NVR password); events, snapshots and models in <code>~/.local/share/cctv-desktop/</code>.</span></p></details>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <div>© 2026 Goragod Wiriya · <a href="https://github.com/goragodwiriya/cctv-desktop/blob/main/LICENSE">MIT License</a></div>
+    <div><span lang="th">โมเดล YOLOX โดย Megvii (Apache-2.0) · ภาพหน้าจอเป็นภาพประกอบ</span><span lang="en">YOLOX models by Megvii (Apache-2.0) · Screenshot is an illustration</span></div>
+  </div>
+</footer>
+
+<script>
+  (function () {
+    var root = document.documentElement;
+    var saved = localStorage.getItem('lang');
+    var lang = saved || ((navigator.language || '').toLowerCase().startsWith('th') ? 'th' : 'en');
+    root.lang = lang;
+    document.getElementById('langBtn').addEventListener('click', function () {
+      root.lang = root.lang === 'th' ? 'en' : 'th';
+      localStorage.setItem('lang', root.lang);
+    });
+  })();
+</script>
+</body>
+</html>

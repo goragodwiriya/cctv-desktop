@@ -2,7 +2,9 @@
 # เปิดหน้าต่างดูกล้อง (GUI)
 APP_DIR="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
 DATA="${XDG_DATA_HOME:-$HOME/.local/share}/cctv-desktop"
-export LD_LIBRARY_PATH="$DATA/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"   # libxcb-cursor ที่ Qt ต้องใช้
+PY="$APP_DIR/python/bin/python3"                 # ติดตั้งจาก .deb: Python + ไลบรารีมาในแพ็กเกจ
+[[ -x "$PY" ]] || PY="$DATA/venv/bin/python"     # ติดตั้งจาก source (install.sh)
+export LD_LIBRARY_PATH="$DATA/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"   # libxcb-cursor ที่ install.sh ดึงมาให้ (ถ้าระบบไม่มี)
 export PYTHONPATH="$APP_DIR"
 export RESOURCE_NAME=cctv-desktop   # WM_CLASS ของหน้าต่าง = cctv-desktop ตรงกับ StartupWMClass ใน .desktop
-cd "$APP_DIR" && exec "$DATA/venv/bin/python" -m cctv_desktop.gui "$@"
+cd "$APP_DIR" && exec "$PY" -m cctv_desktop.gui "$@"

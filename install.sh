@@ -1,7 +1,8 @@
 #!/bin/bash
-# ติดตั้ง/อัปเดต CCTV Desktop (รันซ้ำได้) — ไม่ต้องใช้ sudo
-#   ./install.sh            ติดตั้งทั้งหมด + ปักหมุดใน Plank dock
-#   ./install.sh --no-pin   ไม่ปักหมุด
+# ติดตั้ง/อัปเดต CCTV Desktop จาก source (รันซ้ำได้) — ไม่ต้องใช้ sudo
+# (ผู้ใช้ทั่วไปบน Ubuntu/Debian/Mint ใช้ไฟล์ .deb จากหน้า Releases ได้เลย)
+#   ./install.sh         ติดตั้งทั้งหมด
+#   ./install.sh --pin   ติดตั้ง + ปักหมุดใน Plank dock
 # การตรวจจับ (service cctv-engine) ไม่เปิดเอง — เลือกโหมดในแอป: ปิด / ขณะเปิดแอป / ตลอดเวลา
 set -euo pipefail
 
@@ -9,15 +10,15 @@ APP_DIR="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 DATA="${XDG_DATA_HOME:-$HOME/.local/share}/cctv-desktop"
 CONF_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/cctv-desktop"
 VENV="$DATA/venv"
-MODELS="yolox_s yolox_tiny"
+MODELS="yolox_s"   # โมเดลอื่นดาวน์โหลดได้จากหน้าตั้งค่าในโปรแกรม
 MODEL_URL="https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0"
-PIN=--pin
-[[ "${1:-}" == "--no-pin" ]] && PIN=
+PIN=
+[[ "${1:-}" == "--pin" ]] && PIN=--pin
 
 say() { printf '\033[1;36m==> %s\033[0m\n' "$*"; }
 mkdir -p "$DATA"/{models,lib,snaps,tmp} "$CONF_DIR"
 
-# 1) Python venv (เก็บนอกโฟลเดอร์โปรเจ็ค: ดิสก์ NTFS + htdocs ไม่เหมาะกับ venv)
+# 1) Python venv (เก็บนอกโฟลเดอร์โปรเจ็ค เผื่อโปรเจ็คอยู่บนดิสก์ที่ไม่รองรับ symlink/สิทธิ์ไฟล์)
 say "Python packages → $VENV"
 if command -v uv >/dev/null; then
     [[ -x "$VENV/bin/python" ]] || uv venv -q --python 3.12 "$VENV"
@@ -63,8 +64,7 @@ if [[ ! -s "$CONF_DIR/config.json" ]]; then
 fi
 chmod 600 "$CONF_DIR/config.json"
 
-# 5) ไอคอน (ธีม hicolor) + เมนูโปรแกรม + ปักหมุดใน dock (แทนไอคอนเว็บเก่าถ้ามี)
-cp -f "$APP_DIR/assets/icon.png" "$DATA/icon.png"
+# 5) ไอคอน (ธีม hicolor) + เมนูโปรแกรม (+ ปักหมุดใน dock ถ้าสั่ง --pin)
 say "ไอคอนและเมนูโปรแกรม"
 (cd "$APP_DIR" && PYTHONPATH="$APP_DIR" "$VENV/bin/python" -m cctv_desktop.desktop_entry $PIN)
 

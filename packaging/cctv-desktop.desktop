@@ -1,0 +1,29 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=CCTV Desktop
+Name[th]=กล้องวงจรปิด
+GenericName=CCTV Viewer
+GenericName[th]=ดูกล้องวงจรปิด
+Comment=Live view, person detection and playback for Dahua NVRs
+Comment[th]=ดูกล้องสด ตรวจจับคนและความเคลื่อนไหว ย้อนดูภาพบันทึก
+Exec=/usr/bin/cctv-desktop
+TryExec=/usr/bin/cctv-desktop
+Icon=cctv-desktop
+Terminal=false
+Categories=AudioVideo;Video;Security;
+Keywords=cctv;camera;nvr;dahua;rtsp;กล้อง;วงจรปิด;
+StartupWMClass=cctv-desktop
+StartupNotify=true
+SingleMainWindow=true
+Actions=Playback;Settings;
+
+[Desktop Action Playback]
+Name=Playback
+Name[th]=ย้อนดูภาพบันทึก
+Exec=/usr/bin/cctv-desktop --playback 1
+
+[Desktop Action Settings]
+Name=Settings
+Name[th]=ตั้งค่า
+Exec=/usr/bin/cctv-desktop --settings

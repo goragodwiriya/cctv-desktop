@@ -1,0 +1,12 @@
+[Unit]
+Description=CCTV Desktop engine (person/motion detection)
+After=network-online.target
+
+[Service]
+ExecStart=/opt/cctv-desktop/bin/cctv-engine
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=15
+
+[Install]
+WantedBy=default.target

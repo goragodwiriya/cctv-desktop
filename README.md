@@ -1,137 +1,111 @@
-# CCTV Desktop
+<p align="center"><img src="assets/icon.svg" width="112" alt="CCTV Desktop icon"></p>
 
-โปรแกรมดูกล้องวงจรปิดบน Linux สำหรับ Dahua NVR
-ดูภาพสดได้หน่วงต่ำ ตรวจจับคนและความเคลื่อนไหว แจ้งเตือนเมื่อกล้องหลุด และย้อนดูภาพบันทึกจาก NVR ได้
-(ใช้แทนหน้าเว็บ `cctv/` และ service `cctv-monitor` เดิมซึ่งเลิกใช้แล้ว ส่วนบนมือถือใช้แอป DMSS)
+<h1 align="center">CCTV Desktop</h1>
 
-| ส่วน | ทำอะไร | ทำงานด้วย |
+<p align="center">
+A Linux desktop app for Dahua NVRs — low-latency live view, on-device AI person detection, alerts and playback.
+<br><a href="README.th.md">ภาษาไทย</a> · <a href="https://goragodwiriya.github.io/cctv-desktop/">Website</a> · <a href="https://github.com/goragodwiriya/cctv-desktop/releases/latest">Download</a>
+</p>
+
+![CCTV Desktop main window (illustration)](docs/screenshot.svg)
+
+> The user interface is currently in Thai.
+
+## Features
+
+- **Low-latency live view**, hardware-decoded on the GPU (libmpv + VAAPI). The grid uses the SD sub-stream, a single camera switches to the HD main stream automatically.
+- **Person, vehicle and animal detection** with YOLOX on ONNX Runtime, running locally (no cloud). AI runs only while there is motion, to save CPU.
+- **Event list** with snapshots; double-click an event to play the NVR recording of that moment.
+- **Alerts** on the desktop and via Telegram (with the snapshot), plus camera offline/online alerts.
+- **Ignore zones** per camera (a street, a swaying tree, …).
+- **Playback** of NVR recordings with a zoomable timeline.
+- **Everything is configurable in the app** — no config files to edit. One click opens the NVR's web interface.
+- Pop-out windows per camera, always-on-top, full screen, remembers the last view, single instance.
+
+## Install
+
+### .deb package (Ubuntu 22.04+, Debian 12+, Linux Mint 21+)
+
+Download `cctv-desktop_<version>_amd64.deb` from [Releases](https://github.com/goragodwiriya/cctv-desktop/releases/latest), then:
+
+```bash
+sudo apt install ./cctv-desktop_1.0.0_amd64.deb
+```
+
+The package bundles Python and all Python libraries under `/opt/cctv-desktop`; no pip needed.
+Start **CCTV Desktop** from the menu — the first run opens the settings window to enter the NVR address and password.
+
+Uninstall with `sudo apt remove cctv-desktop` (your settings and events in `~/.config/cctv-desktop` and `~/.local/share/cctv-desktop` are kept).
+
+### From source (no sudo)
+
+```bash
+git clone https://github.com/goragodwiriya/cctv-desktop.git
+cd cctv-desktop
+./install.sh          # or ./install.sh --pin to also pin it to the Plank dock
+```
+
+Requires Python 3.10+ and `libmpv2` (`sudo apt install libmpv2`); uses [uv](https://docs.astral.sh/uv/) when available.
+The script creates a venv in `~/.local/share/cctv-desktop/venv`, downloads the `yolox_s` model, adds the menu entry and installs the `cctv-engine` user service (not started).
+
+### Build the .deb yourself
+
+```bash
+packaging/build-deb.sh     # → dist/cctv-desktop_<version>_amd64.deb
+```
+
+Needs `uv`, `dpkg-deb`, `binutils` and `inkscape` or `rsvg-convert`. GitHub Actions builds and attaches it to the release when a `v*` tag is pushed.
+
+## Usage
+
+```bash
+cctv-desktop                       # main window (source install: bin/cctv-desktop)
+cctv-desktop --cam 1               # zoom camera 1 (HD)
+cctv-desktop --popout 1 --on-top   # small always-on-top window for camera 1
+cctv-desktop --playback 1          # playback, camera 1
+cctv-desktop --layout 4 --fullscreen
+cctv-desktop --settings
+```
+
+| Action | How |
+|---|---|
+| Zoom a camera / back | Double-click, or `1`–`9` / `Esc` |
+| Next/previous page | `PgUp` / `PgDn` |
+| Full screen | `F11` |
+| Always on top | 📌 toolbar button or `Ctrl+T` |
+| Pop-out window | Right-click a camera |
+| Ignore zones | Right-click a camera, then drag rectangles |
+| Play the recording of an event | Double-click the event |
+| Open the NVR web interface | 🌐 toolbar button (also in the dock icon's right-click menu) |
+| Settings | ⚙ toolbar button or `Ctrl+,` |
+
+### Detection modes
+
+Chosen from the toolbar: **off** (view only, nothing in the background), **while the app is open**, or **always** (keeps detecting and alerting after the window is closed; starts at login).
+The first time detection runs, the selected model is downloaded automatically (`yolox_s`, ~35 MB), or download it from the settings window.
+
+| Model | Time per frame (CPU) | |
 |---|---|---|
-| **engine** (`cctv-engine.service`) | ต่อ sub-stream ของทุกกล้องค้างไว้ ตรวจความเคลื่อนไหว ตรวจจับคนด้วย AI บันทึกเหตุการณ์ และแจ้งเตือน | PyAV (FFmpeg) + ONNX Runtime (YOLOX) เปิด/ปิดได้จากในแอป (ดูหัวข้อโหมดตรวจจับ) |
-| **GUI** (`bin/cctv-desktop`) | ภาพสด, กรอบตรวจจับ, รายการเหตุการณ์, ย้อนดู | Qt (PySide6) + libmpv ถอดรหัสด้วย GPU (VAAPI) |
+| `yolox_nano` | fastest | low-end machines |
+| `yolox_tiny` | ~23 ms | fast |
+| `yolox_s` | ~90–140 ms | default, balanced |
+| `yolox_m` | ~220 ms | most accurate |
 
-งานหนักทั้งหมด (ถอดรหัสวิดีโอ แสดงผล และ AI) รันในไลบรารี native ส่วน Python ทำหน้าที่ประสานงานอย่างเดียว
+## How it works
 
-## ติดตั้ง
+| Part | Role | Built with |
+|---|---|---|
+| **engine** (`cctv-engine.service`, systemd user unit) | Keeps the sub-streams open, detects motion and objects, records events, sends alerts | PyAV (FFmpeg) + ONNX Runtime (YOLOX) |
+| **GUI** (`cctv-desktop`) | Live view, detection boxes, events, playback, settings | Qt (PySide6) + libmpv (VAAPI) |
 
-```bash
-./install.sh
-```
+The heavy work (decoding, rendering, inference) happens in native libraries; Python only orchestrates. The GUI receives detection boxes from the engine over a Unix socket.
 
-สคริปต์นี้รันซ้ำได้และไม่ต้องใช้ sudo โดยจะ:
+Settings live in `~/.config/cctv-desktop/config.json` (mode 600, contains the NVR password); data (events database, snapshots, models) in `~/.local/share/cctv-desktop/`.
 
-- สร้าง venv ที่ `~/.local/share/cctv-desktop/venv`
-- ดาวน์โหลดโมเดล `yolox_s` และ `yolox_tiny`
-- สร้างไฟล์ค่าตั้งเปล่าถ้ายังไม่มี (เปิดโปรแกรมครั้งแรกจะขึ้นหน้าตั้งค่าให้กรอกที่อยู่และรหัส NVR)
-- ติดตั้งไอคอนลงธีม และเพิ่มเมนู "กล้องวงจรปิด" (คลิกขวาที่ไอคอนแล้วเลือกดูกล้องแต่ละตัวได้)
-- ปักหมุดใน Plank dock (แทนไอคอนของเว็บเก่าในตำแหน่งเดิม ถ้ามี) · ไม่ต้องการให้ใช้ `./install.sh --no-pin`
-- ติดตั้ง service `cctv-engine` ไว้ แต่ไม่เปิดเอง
+### NVR compatibility
 
-ระบบต้องมี `libmpv2` อยู่แล้ว ถ้าขาด `libxcb-cursor0` สคริปต์จะดึงมาเก็บไว้ในโฟลเดอร์โปรแกรมให้เอง
+Developed against a Dahua NVR (HTTP CGI with digest auth + RTSP). OEM recorders running Dahua firmware should work. Plain RTSP cameras can be added in "custom" camera mode (live view and detection; no playback).
 
-## ใช้งาน
+## License
 
-เปิดจากไอคอนบน dock หรือเมนู "กล้องวงจรปิด" ได้เหมือนแอปทั่วไป:
-
-- เปิดได้ทีละโปรแกรม: คลิกไอคอนซ้ำจะไปที่หน้าต่างเดิม ไม่เปิดสตรีมซ้ำ
-- จำมุมมองล่าสุดไว้: ถ้าปิดตอนขยายกล้องหน้าบ้าน ครั้งหน้าจะเปิดมาที่กล้องหน้าบ้านทันที (หน้าต่างขึ้นราว 1 วินาที ภาพตามมาราว 0.6 วินาที)
-- คลิกขวาที่ไอคอนเพื่อเลือกดูกล้องที่ต้องการได้ทันที หรือเปิดเว็บ NVR / หน้าตั้งค่า
-
-
-```bash
-bin/cctv-desktop                 # หน้าต่างหลัก
-bin/cctv-desktop --cam 1         # เปิดขยายกล้อง 1 (HD)
-bin/cctv-desktop --popout 1      # เฉพาะหน้าต่างแยกของกล้อง 1
-bin/cctv-desktop --playback 1    # หน้าย้อนดู กล้อง 1
-bin/cctv-desktop --layout 4 --fullscreen
-bin/cctv-desktop --popout 1 --on-top   # หน้าต่างเล็กของกล้อง 1 ลอยทับโปรแกรมอื่น
-bin/cctv-desktop --settings       # หน้าตั้งค่า
-```
-
-| ทำอะไร | วิธี |
-|---|---|
-| ขยายกล้อง / ย่อกลับ | ดับเบิลคลิกที่ภาพ หรือกด `1`–`9` / `Esc` |
-| เปลี่ยนหน้า | `PgUp` / `PgDn` |
-| เต็มจอ | `F11` |
-| ให้หน้าต่างอยู่บนสุดทับโปรแกรมอื่น | ปุ่ม 📌 บนแถบเครื่องมือ หรือ `Ctrl+T` (โปรแกรมจำค่าไว้) |
-| เปิดหน้าต่างแยก (อยู่บนสุดเป็นค่าเริ่มต้น จำขนาดและตำแหน่งไว้) | คลิกขวาที่ภาพ · ในหน้าต่างแยก คลิกขวาหรือ `Ctrl+T` เพื่อเปิด/ปิดอยู่บนสุด |
-| ตั้งพื้นที่ไม่ตรวจจับ เช่นถนนหน้าบ้าน หรือต้นไม้ที่ไหว | คลิกขวาที่ภาพ แล้วลากกรอบ (คลิกขวาในกรอบเพื่อลบ) |
-| ดูภาพบันทึกช่วงที่เกิดเหตุการณ์ | ดับเบิลคลิกเหตุการณ์ในแผงด้านขวา |
-| ซูมแถบเวลาในหน้าย้อนดู | ล้อเมาส์ (คลิกที่แถบเพื่อเล่นจากเวลานั้น) |
-| เปิดหน้าเว็บของ NVR ในเบราว์เซอร์ | ปุ่ม 🌐 เว็บ NVR บนแถบเครื่องมือ |
-| ตั้งค่า | ปุ่ม ⚙ ตั้งค่า บนแถบเครื่องมือ หรือ `Ctrl+,` |
-
-คุณภาพภาพสด: ตอนแสดงหลายกล้องใช้ sub-stream (SD) ตอนดูกล้องเดียวใช้ main stream (HEVC 1080p) ซึ่ง GPU ถอดรหัสได้โดยตรง ไม่ต้องแปลงสตรีมแบบหน้าเว็บ
-
-## โหมดตรวจจับ
-
-เลือกจากกล่อง "ตรวจจับ" บนแถบเครื่องมือ (ค่าเริ่มต้นคือปิด):
-
-| โหมด | ทำงานอย่างไร |
-|---|---|
-| ปิด | ดูกล้องอย่างเดียว ไม่มี service ทำงานเบื้องหลัง |
-| ขณะเปิดแอป | เริ่มตรวจจับเมื่อเปิดแอป และหยุดเมื่อปิดแอป |
-| ตลอดเวลา | ตรวจจับและแจ้งเตือนแม้ปิดแอป เริ่มเองตอนเปิดเครื่อง |
-
-ถ้าไม่ได้เปิดการตรวจจับ แผงเหตุการณ์จะยังแสดงเหตุการณ์เก่าอยู่ แต่จะไม่มีกรอบตรวจจับบนภาพสด และไม่มีการแจ้งเตือนกล้องหลุด
-
-## ตั้งค่า
-
-ตั้งได้ทั้งหมดจากปุ่ม ⚙ ตั้งค่า ไม่ต้องแก้ไฟล์เอง:
-
-| แท็บ | ตั้งอะไรได้ |
-|---|---|
-| NVR | ที่อยู่ ชื่อผู้ใช้ รหัสผ่าน โปรโตคอลเว็บ พอร์ต RTSP · ปุ่มทดสอบการเชื่อมต่อ (บอกจำนวนกล้องที่พบ) · ปุ่มเปิดเว็บ NVR |
-| กล้อง | ใช้ทุกช่องของ NVR อัตโนมัติ หรือกำหนดเอง (เลือกช่อง NVR / ใส่ RTSP ของกล้องที่ต่อตรง, เรียงลำดับ) · ชื่อกล้อง · เปิด/ปิดตรวจจับรายกล้อง · ค้นหากล้องจาก NVR ใหม่ |
-| ตรวจจับ | เปิด/ปิด AI · โมเดล · จำนวนเธรด · สิ่งที่ตรวจจับ · ความมั่นใจขั้นต่ำ · ตรวจเฉพาะตอนเคลื่อนไหวหรือตลอดเวลา · ความถี่ · ความไวความเคลื่อนไหว · จำนวนวันที่เก็บเหตุการณ์ |
-| แจ้งเตือน | แจ้งบนเดสก์ท็อป · ประเภทที่แจ้ง · เว้นระยะแจ้งซ้ำ · แจ้งกล้องหลุด · Telegram (ปุ่มดึง Chat ID และส่งข้อความทดสอบ) |
-| ภาพสด | คุณภาพหลายกล้อง/กล้องเดียว · hwdec · หน่วงต่ำ · แสดงกรอบตรวจจับ/พื้นที่ไม่ตรวจจับ · หน้าต่างแยกอยู่บนสุด |
-
-เมื่อกดบันทึก engine จะเริ่มใหม่เองภายใน 1 วินาที ถ้าเปลี่ยน NVR รายชื่อกล้อง หรือตัวเล่น หน้าต่างภาพสดจะสร้างใหม่ให้เอง (ไม่ต้องปิดโปรแกรม)
-และเมนูคลิกขวาที่ไอคอนจะอัปเดตชื่อกล้องและลิงก์เว็บ NVR ตาม
-
-### ไฟล์ `~/.config/cctv-desktop/config.json`
-
-หน้าตั้งค่าเขียนลงไฟล์นี้ (มีรหัส NVR สิทธิ์ 600 ไม่อยู่ใน repo) ค่าที่ไม่มีในไฟล์ใช้ค่าเริ่มต้นใน [cctv_desktop/config.py](cctv_desktop/config.py)
-แก้ไฟล์เองก็ได้ engine จะเริ่มใหม่เองเช่นกัน
-
-```json
-{
-  "nvr": {"host": "192.168.1.142", "username": "admin", "password": "…"},
-  "channel_names": {"1": "หน้าบ้าน"},
-  "detection": {"model": "yolox_s", "classes": ["person"], "score": 0.55, "mode": "motion"},
-  "notify": {"telegram_bot_token": "", "telegram_chat_id": "", "kinds": ["person"], "cooldown": 60},
-  "camera_settings": {"1": {"detect": true, "ignore": [[0.4, 0.0, 1.0, 0.3]]}}
-}
-```
-
-- `detection.model`: `yolox_tiny` ใช้เวลาราว 23 ms ต่อภาพ, `yolox_s` ราว 90–140 ms ต่อภาพแต่แม่นกว่า (ค่าเริ่มต้น), `yolox_m` แม่นที่สุดแต่ช้าที่สุด (ราว 220 ms) และ `install.sh` ไม่ได้ดาวน์โหลดให้
-- `detection.mode`: `motion` ให้ AI ตรวจเฉพาะตอนมีความเคลื่อนไหว (ประหยัด) ส่วน `always` ให้ตรวจตลอดเวลา
-- `detection.classes`: เพิ่ม `car`, `motorcycle`, `dog`, `cat` ฯลฯ ได้ (ใช้ชื่อคลาส COCO)
-- `notify.camera_status`: แจ้งเตือนเมื่อกล้องหลุดนานเกิน `notify.offline_alert` วินาที (ค่าเริ่มต้น 45) และเมื่อกลับมา
-  กล้องที่หลุดอยู่ก่อน engine เริ่มทำงานจะไม่แจ้ง
-- `live.popout_on_top`: หน้าต่างแยกอยู่บนสุดเป็นค่าเริ่มต้น
-
-## ข้อมูลที่เก็บ
-
-`~/.local/share/cctv-desktop/`:
-
-- `events.db`: ฐานข้อมูลเหตุการณ์ (SQLite)
-- `snaps/YYYY-MM-DD/`: ภาพนิ่งของเหตุการณ์ (เก็บ `retention_days` วัน ค่าเริ่มต้น 30)
-- `tmp/`: ไฟล์ภาพบันทึกที่ดาวน์โหลดชั่วคราวตอนย้อนดู
-
-ภาพที่กดบันทึกเองอยู่ที่ `~/Pictures/cctv/`
-
-## ข้อควรรู้เกี่ยวกับ NVR
-
-- `loadfile.cgi` ไม่ได้เริ่มส่งตรงเวลาที่ขอ แต่ปัดไปตามดัชนีไฟล์ (วัดได้ทั้งเร็วกว่าและช้ากว่าราว 1 นาที) หน้าย้อนดูจึงขอเผื่อก่อนหน้า 90 วินาที แล้วกระโดดไปเวลาจริงในไฟล์ (คลาดไม่ถึง 1 วินาที)
-- ทุกคำขอ CGI ลง log ของ NVR เป็นคู่เข้า/ออกระบบ engine จึงใช้ RTSP ค้างไว้ (ลง log เฉพาะตอนเปิดหรือปิดสตรีม)
-
-## ดูแลระบบ
-
-ตำแหน่งหน้าต่าง มุมมอง และโหมดตรวจจับ เก็บไว้ที่ `~/.config/cctv-desktop/gui.conf`
-
-```bash
-systemctl --user status cctv-engine
-journalctl --user -u cctv-engine -f
-systemctl --user restart cctv-engine
-```
+[MIT](LICENSE). YOLOX models are Apache-2.0 (Megvii). Bundled third-party libraries in the .deb are listed in [packaging/copyright](packaging/copyright).

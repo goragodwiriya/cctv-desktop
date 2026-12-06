@@ -1,0 +1,47 @@
+name: Build .deb
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  deb:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+
+      - name: Build tools
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends librsvg2-bin binutils
+
+      - name: Check version matches tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          v="$(sed -n "s/^__version__ = '\(.*\)'/\1/p" cctv_desktop/__init__.py)"
+          [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "tag $GITHUB_REF_NAME != __version__ $v"; exit 1; }
+
+      - name: Build package
+        run: packaging/build-deb.sh
+
+      - name: Smoke test (bundled Python imports)
+        run: |
+          mkdir x && dpkg-deb -x dist/*.deb x
+          PYTHONPATH=x/opt/cctv-desktop x/opt/cctv-desktop/python/bin/python3 -c \
+            "import av, onnxruntime, numpy, PIL, requests, PySide6.QtWidgets, PySide6.QtNetwork; import cctv_desktop.config, cctv_desktop.models; print('ok')"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deb
+          path: dist/*.deb
+
+      - name: Attach to release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.deb
+          generate_release_notes: true

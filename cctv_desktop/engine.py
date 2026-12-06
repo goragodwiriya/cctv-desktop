@@ -27,6 +27,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from . import config as C
+from . import models
 from .detector import Detector, label_th
 
 log = logging.getLogger('cctv.engine')
@@ -165,7 +166,7 @@ class Notifier:
         while True:
             title, body, image, urgent = self.q.get()
             if self.cfg.get('desktop') and shutil.which('notify-send'):
-                icon = image or str(C.DATA_DIR / 'icon.png')
+                icon = image or C.APP_ICON
                 subprocess.run(['notify-send', '-a', 'กล้องวงจรปิด', '-i', icon, '-u',
                                 'critical' if urgent else 'normal', title, body],
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10, check=False)
@@ -375,8 +376,14 @@ class Engine:
         d = self.cfg['detection']
         model = C.MODEL_DIR / f"{d['model']}.onnx"
         self.hub = None
+        if d['enabled'] and not models.exists(d['model']):
+            log.info('ยังไม่มีโมเดล %s — กำลังดาวน์โหลด', d['model'])
+            try:
+                models.download(d['model'])
+            except Exception as e:  # noqa: BLE001
+                log.error('ดาวน์โหลดโมเดลไม่ได้: %s', e)
         if d['enabled']:
-            if model.exists():
+            if models.exists(d['model']):
                 self.hub = DetectorHub(self, Detector(str(model), d['threads'], d['classes'], d['score']))
             else:
                 log.error('ไม่พบโมเดล %s — ปิดการตรวจจับ AI (ยังตรวจความเคลื่อนไหวได้)', model)

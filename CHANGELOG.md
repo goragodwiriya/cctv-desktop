@@ -1,0 +1,14 @@
+# Changelog
+
+## 1.0.0 — 2026-12-06
+
+First public release.
+
+- Live view of Dahua NVR cameras with libmpv (VAAPI hardware decoding, low latency); SD sub-stream in the grid, HD main stream when zoomed
+- Person/object and motion detection engine (YOLOX + ONNX Runtime) running as a systemd user service, with detection modes off / while the app is open / always
+- Event list with snapshots, ignore zones per camera, desktop and Telegram alerts, camera offline alerts
+- Playback of NVR recordings with a zoomable timeline
+- Settings window for everything (NVR, cameras, detection, notifications, live view) — no config file editing needed; in-app model download
+- Open the NVR web interface from the toolbar or the dock menu
+- Single instance, remembers the last view, always-on-top and pop-out windows
+- Self-contained .deb package (bundled Python) for Ubuntu 22.04+, Debian 12+, Linux Mint 21+

@@ -410,9 +410,7 @@ class MainWindow(QMainWindow):
         self.cams = app.cams
         self.cam_by_id = app.cam_by_id
         self.setWindowTitle('กล้องวงจรปิด')
-        icon = C.DATA_DIR / 'icon.png'
-        if icon.exists():
-            self.setWindowIcon(QIcon(str(icon)))
+        self.setWindowIcon(QIcon.fromTheme(C.APP_ICON, QIcon(str(C.APP_ICON_FILE))))
         self.resize(1600, 900)
         self.settings = app.settings
         # มุมมองล่าสุด (เปิดครั้งหน้าเห็นแบบเดิม เช่นขยายกล้องหน้าบ้านไว้)
@@ -885,6 +883,7 @@ class App(QObject):
             self.win.boxes_chk.setChecked(bool(self.cfg['live'].get('show_boxes', True)))
             self.win.statusBar().showMessage('บันทึกค่าตั้งแล้ว' + (' — การตรวจจับกำลังเริ่มใหม่'
                                                                 if self.client.connected else ''), 6000)
+        update_desktop_entry()
         if needs_reload(old, self.cfg):
             QTimer.singleShot(0, self.reload)   # ออกจาก slot ของหน้าต่างเดิมก่อนค่อยปิดมัน
 
@@ -907,7 +906,6 @@ class App(QObject):
             for cid in pops:
                 if cid in self.cam_by_id:
                     self.open_popout(cid)
-            update_desktop_entry()
         finally:
             qapp.setQuitOnLastWindowClosed(True)
 
@@ -944,11 +942,11 @@ class App(QObject):
         self.detect.on_quit()
 
 
-def update_desktop_entry():
-    """เมนูคลิกขวาที่ไอคอน (ชื่อกล้อง, ลิงก์เว็บ NVR) ให้ตรงกับค่าตั้งใหม่ — เฉพาะเมื่อเคยติดตั้งแล้ว"""
+def update_desktop_entry(only_if_missing: bool = False):
+    """เมนูคลิกขวาที่ไอคอน (ชื่อกล้อง, ลิงก์เว็บ NVR) ให้ตรงกับค่าตั้งปัจจุบัน"""
     try:
         from . import desktop_entry
-        if desktop_entry.DESKTOP_FILE.exists():
+        if not (only_if_missing and desktop_entry.DESKTOP_FILE.exists()):
             desktop_entry.install_desktop_file()
     except Exception:  # noqa: BLE001
         pass
@@ -996,6 +994,7 @@ def main():
     app.setApplicationName('cctv-desktop')
     app.setDesktopFileName('cctv-desktop')
     app.setStyle('Fusion')
+    app.setWindowIcon(QIcon.fromTheme(C.APP_ICON, QIcon(str(C.APP_ICON_FILE))))
     from PySide6.QtGui import QPalette
     pal = QPalette()
     for role, col in ((QPalette.Window, '#202226'), (QPalette.WindowText, '#e8e8e8'), (QPalette.Base, '#17181b'),
@@ -1014,6 +1013,8 @@ def main():
         if SettingsDialog(None, cfg, first_run=True).exec() != QDialog.Accepted:
             return 1
         update_desktop_entry()
+    else:
+        update_desktop_entry(only_if_missing=True)
     ctl = App(app)
     ctl.handle(args)
     return app.exec()

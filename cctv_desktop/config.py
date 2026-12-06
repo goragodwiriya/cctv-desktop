@@ -24,6 +24,9 @@ SNAP_DIR = DATA_DIR / 'snaps'
 MODEL_DIR = DATA_DIR / 'models'
 TMP_DIR = DATA_DIR / 'tmp'
 CHANNELS_CACHE = DATA_DIR / 'channels.json'
+APP_DIR = pathlib.Path(__file__).resolve().parent.parent
+APP_ICON = 'cctv-desktop'   # ชื่อไอคอนในธีม (ติดตั้งโดย .deb หรือ install.sh)
+APP_ICON_FILE = APP_DIR / 'assets' / 'icon.png'
 
 DEFAULTS: dict = {
     'nvr': {
