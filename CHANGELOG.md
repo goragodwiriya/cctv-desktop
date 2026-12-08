@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.0 — 2026-12-08
+
+- Refresh the desktop interface with a dark theme, bundled Thai fonts and consistent toolbar icons.
+- Group live-view controls separately from playback and settings, and improve event filtering and snapshot previews.
+- Make settings tabs scrollable on smaller screens and clarify playback controls.
+
 ## 1.0.1 — 2026-12-06
 
 - Remember whether the events panel is shown or hidden (the toolbar button and the panel's own close button stay in sync; full screen no longer changes it)

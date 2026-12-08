@@ -13,12 +13,13 @@ from PySide6.QtCore import QObject, Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox,
                                QDoubleSpinBox, QFormLayout, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
-                               QMessageBox, QPushButton, QRadioButton, QSpinBox, QTableWidget, QTableWidgetItem,
+                               QMessageBox, QPushButton, QRadioButton, QScrollArea, QSpinBox, QTableWidget, QTableWidgetItem,
                                QTabWidget, QVBoxLayout, QWidget)
 
 from . import __version__, models
 from . import config as C
 from .detector import COCO, label_th
+from .theme import heading, icon
 
 MODELS = [('yolox_nano', 'nano — เร็วที่สุด แม่นน้อยที่สุด'), ('yolox_tiny', 'tiny — เร็ว (~23 ms/ภาพ)'),
           ('yolox_s', 's — สมดุล (~90–140 ms/ภาพ)'), ('yolox_m', 'm — แม่นที่สุด ช้าที่สุด (~220 ms/ภาพ)')]
@@ -101,7 +102,7 @@ def _combo(items, current, editable=False):
     return c
 
 
-def _checks(names: list[str], checked: list[str], cols: int = 5) -> tuple[QWidget, dict[str, QCheckBox]]:
+def _checks(names: list[str], checked: list[str], cols: int = 4) -> tuple[QWidget, dict[str, QCheckBox]]:
     w = QWidget()
     g = QGridLayout(w)
     g.setContentsMargins(0, 0, 0, 0)
@@ -130,23 +131,40 @@ class SettingsDialog(QDialog):
         self.cache = C.read_channels_cache()
 
         tabs = QTabWidget()
-        tabs.addTab(self._tab_nvr(), 'NVR')
-        tabs.addTab(self._tab_cameras(), 'กล้อง')
-        tabs.addTab(self._tab_detect(), 'ตรวจจับ')
-        tabs.addTab(self._tab_notify(), 'แจ้งเตือน')
-        tabs.addTab(self._tab_live(), 'ภาพสด')
+        for page, name, symbol in (
+            (self._tab_nvr(), 'NVR', 'layers'),
+            (self._tab_cameras(), 'กล้อง', 'layout-grid'),
+            (self._tab_detect(), 'ตรวจจับ', 'crosshair'),
+            (self._tab_notify(), 'แจ้งเตือน', 'bell'),
+            (self._tab_live(), 'ภาพสด', 'monitor'),
+        ):
+            scroll = QScrollArea()
+            scroll.setFrameShape(QScrollArea.NoFrame)
+            scroll.setWidgetResizable(True)
+            scroll.setWidget(page)
+            tabs.addTab(scroll, icon(symbol), name)
 
         bb = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
+        save = bb.button(QDialogButtonBox.Save)
+        save.setText('บันทึก')
+        save.setIcon(icon('save'))
+        save.setObjectName('primary')
+        cancel = bb.button(QDialogButtonBox.Cancel)
+        cancel.setText('ยกเลิก')
+        cancel.setIcon(icon('x'))
         bb.accepted.connect(self._save)
         bb.rejected.connect(self.reject)
         lay = QVBoxLayout(self)
+        lay.setContentsMargins(16, 12, 16, 12)
+        lay.addWidget(heading('ตั้งค่ากล้องวงจรปิด'))
         if first_run:
             hint = QLabel('ยังไม่ได้ตั้งค่า NVR — กรอกที่อยู่และรหัสผ่าน แล้วกด "ทดสอบการเชื่อมต่อ"')
             hint.setStyleSheet('color:#e6b84d; font-weight:bold')
             lay.addWidget(hint)
         lay.addWidget(tabs, 1)
         path = QLabel(f'CCTV Desktop {__version__} · เก็บที่ {C.CONFIG_FILE} · บันทึกแล้ว engine จะเริ่มใหม่เองภายใน 1 วินาที')
-        path.setStyleSheet('color:#9aa0a6')
+        path.setWordWrap(True)
+        path.setObjectName('muted')
         row = QHBoxLayout()
         row.addWidget(path, 1)
         row.addWidget(bb)
@@ -172,7 +190,7 @@ class SettingsDialog(QDialog):
         f.addRow('พอร์ต RTSP', self.rtsp_port)
         test = QPushButton('ทดสอบการเชื่อมต่อ')
         test.clicked.connect(self._test_nvr)
-        web = QPushButton('🌐 เปิดเว็บ NVR')
+        web = QPushButton(icon('globe'), 'เปิดเว็บ NVR')
         web.setToolTip('เปิดหน้าเว็บของ NVR ในเบราว์เซอร์ (ตั้งค่า NVR, ดูภาพบันทึก, อัปเดตเฟิร์มแวร์)')
         web.clicked.connect(lambda: open_nvr_web(self, self._form_cfg()))
         btns = QHBoxLayout()
@@ -184,7 +202,7 @@ class SettingsDialog(QDialog):
         self.nvr_status.setWordWrap(True)
         f.addRow('', self.nvr_status)
         note = QLabel('ทุกคำขอไปยัง NVR จะลง log เข้า/ออกระบบของ NVR 1 คู่ — กดทดสอบเท่าที่จำเป็น')
-        note.setStyleSheet('color:#9aa0a6')
+        note.setObjectName('muted')
         f.addRow('', note)
         return w
 
@@ -273,7 +291,7 @@ class SettingsDialog(QDialog):
         lay.addLayout(btns)
         note = QLabel('ปล่อยชื่อว่าง = ใช้ชื่อจาก NVR · พื้นที่ไม่ตรวจจับตั้งได้โดยคลิกขวาที่ภาพกล้องในหน้าต่างหลัก\n'
                       'กล้องที่ต่อตรงใส่ช่อง NVR เป็น 0 แล้วกรอก RTSP เช่น rtsp://user:pass@192.168.1.50/stream1')
-        note.setStyleSheet('color:#9aa0a6')
+        note.setObjectName('muted')
         lay.addWidget(note)
 
         if self.cfg.get('cameras'):
@@ -438,7 +456,7 @@ class SettingsDialog(QDialog):
         self.retention = _spin(1, 3650, self.cfg.get('retention_days', 30), ' วัน')
         f.addRow('เก็บเหตุการณ์และภาพนิ่ง', self.retention)
         note = QLabel('เปิด/ปิดการตรวจจับทั้งหมดเลือกได้จากกล่อง "ตรวจจับ" บนแถบเครื่องมือ')
-        note.setStyleSheet('color:#9aa0a6')
+        note.setObjectName('muted')
         f.addRow(note)
         return w
 

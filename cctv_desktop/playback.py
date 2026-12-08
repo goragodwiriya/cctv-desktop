@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (QComboBox, QDateEdit, QHBoxLayout, QLabel, QPushB
 from . import config as C
 from .detector import label_th
 from .nvr import Nvr
+from .theme import heading, icon
 from .widgets import MpvView, local_to_pts, pts_to_local
 
 WINDOW_SEC = 30 * 60       # ดาวน์โหลดทีละ 30 นาที แล้วต่อช่วงถัดไปเองเมื่อเล่นใกล้จบ
@@ -63,24 +64,24 @@ class Timeline(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing, False)
         w, h = self.width(), self.height()
-        p.fillRect(0, 0, w, h, QColor('#1b1d21'))
+        p.fillRect(0, 0, w, h, QColor('#191e27'))
         bar_y, bar_h = 22, h - 30
-        p.fillRect(0, bar_y, w, bar_h, QColor('#2a2d33'))
+        p.fillRect(0, bar_y, w, bar_h, QColor('#2c3544'))
         for s, e in self.segments:
             x1, x2 = self.t_to_x(s), self.t_to_x(e)
             if x2 >= 0 and x1 <= w:
-                p.fillRect(QRectF(x1, bar_y, max(1.0, x2 - x1), bar_h), QColor('#2f6fb5'))
+                p.fillRect(QRectF(x1, bar_y, max(1.0, x2 - x1), bar_h), QColor('#406daa'))
         if self.loaded:
             x1, x2 = self.t_to_x(self.loaded[0]), self.t_to_x(self.loaded[1])
             p.fillRect(QRectF(x1, bar_y + bar_h - 4, max(1.0, x2 - x1), 4), QColor('#7fc8ff'))
         for ev in self.events:
             x = self.t_to_x(ev['start'])
             if 0 <= x <= w:
-                c = QColor('#ff9a1f') if ev['kind'] == 'motion' else QColor('#ff3b3b')
+                c = QColor('#ff9a1f') if ev['kind'] == 'motion' else QColor('#ff7373')
                 top = bar_y + (bar_h // 2 if ev['kind'] == 'motion' else 0)
                 p.fillRect(QRectF(x, top, max(2.0, self.t_to_x(ev['end'] or ev['start']) - x), bar_h // 2), c)
         # สเกลเวลา
-        p.setPen(QColor('#9aa0a6'))
+        p.setPen(QColor('#b0bdce'))
         step = next(s for s in (60, 300, 600, 1800, 3600, 7200, 10800) if self.span / s <= 14) if self.span > 60 else 10
         t = (self.view0 // step + 1) * step
         while t < self.view0 + self.span:
@@ -187,11 +188,15 @@ class PlaybackWindow(QWidget):
         self.date.setDisplayFormat('dd/MM/yyyy')
         self.time = QTimeEdit(QTime.currentTime().addSecs(-300))
         self.time.setDisplayFormat('HH:mm:ss')
-        go = QPushButton('▶ เล่นจากเวลานี้')
+        go = QPushButton(icon('play'), 'เล่นจากเวลานี้')
+        go.setObjectName('primary')
         go.clicked.connect(lambda: self.play_at(self._picked_ts()))
-        self.info = QLabel('')
+        self.info = QLabel('' if self.cams else 'ไม่มีกล้องที่เชื่อมต่อผ่าน NVR')
+        self.info.setObjectName('muted')
+        self.info.setWordWrap(True)
+        go.setEnabled(bool(self.cams))
         top = QHBoxLayout()
-        for wdg in (QLabel('กล้อง'), self.cam_box, QLabel('วันที่'), self.date, QLabel('เวลา'), self.time, go):
+        for wdg in (heading('ย้อนดู'), QLabel('กล้อง'), self.cam_box, QLabel('วันที่'), self.date, QLabel('เวลา'), self.time, go):
             top.addWidget(wdg)
         top.addStretch(1)
         top.addWidget(self.info)
@@ -203,15 +208,17 @@ class PlaybackWindow(QWidget):
         self.clock = QLabel('--:--:--')
         self.clock.setStyleSheet('font-size:20px;font-weight:600;min-width:110px')
         ctl = QHBoxLayout()
-        for text, sec in (('⏪ 1 นาที', -60), ('◀ 10 วิ', -10)):
-            b = QPushButton(text)
+        for text, sec in (('1 นาที', -60), ('10 วิ', -10)):
+            b = QPushButton(icon('chevron-left'), text)
+            b.setToolTip(f'ถอยหลัง {text}')
             b.clicked.connect(lambda _=False, s=sec: self.step(s))
             ctl.addWidget(b)
-        self.pause_btn = QPushButton('⏸')
+        self.pause_btn = QPushButton(icon('pause'), 'พัก')
         self.pause_btn.clicked.connect(self.toggle_pause)
         ctl.addWidget(self.pause_btn)
-        for text, sec in (('10 วิ ▶', 10), ('1 นาที ⏩', 60)):
-            b = QPushButton(text)
+        for text, sec in (('10 วิ', 10), ('1 นาที', 60)):
+            b = QPushButton(icon('chevron-right'), text)
+            b.setToolTip(f'เดินหน้า {text}')
             b.clicked.connect(lambda _=False, s=sec: self.step(s))
             ctl.addWidget(b)
         self.speed = QComboBox()
@@ -221,7 +228,7 @@ class PlaybackWindow(QWidget):
         self.speed.currentIndexChanged.connect(lambda: setattr(self.view.mpv, 'speed', self.speed.currentData()))
         ctl.addWidget(QLabel('ความเร็ว'))
         ctl.addWidget(self.speed)
-        snap = QPushButton('📷 บันทึกภาพ')
+        snap = QPushButton(icon('image'), 'บันทึกภาพ')
         snap.clicked.connect(self.save_still)
         ctl.addWidget(snap)
         ctl.addStretch(1)
@@ -361,7 +368,8 @@ class PlaybackWindow(QWidget):
             if val is self.dl and not val.cancelled:
                 self.view.set_message('')
                 self.view.play('appending://' + str(val.path), demuxer_lavf_format='dhav')
-                self.pause_btn.setText('⏸')
+                self.pause_btn.setIcon(icon('pause'))
+                self.pause_btn.setText('พัก')
         elif kind == 'loaded':
             if self.target is not None:
                 self._seek(self.target)
@@ -402,7 +410,8 @@ class PlaybackWindow(QWidget):
     def toggle_pause(self):
         p = not self.view.mpv.pause
         self.view.mpv.pause = p
-        self.pause_btn.setText('▶' if p else '⏸')
+        self.pause_btn.setIcon(icon('play' if p else 'pause'))
+        self.pause_btn.setText('เล่นต่อ' if p else 'พัก')
 
     def save_still(self):
         from .gui import save_screenshot

@@ -90,6 +90,9 @@ cp "$SRC"/cctv_desktop/*.py "$OPT/cctv_desktop/"
 cp "$SRC"/bin/cctv-desktop "$SRC"/bin/cctv-engine "$OPT/bin/"
 cp "$SRC"/assets/icon.svg "$SRC"/assets/icon.png "$OPT/assets/"
 chmod 644 "$OPT"/cctv_desktop/*.py "$OPT"/assets/*
+install -d "$OPT/assets/fonts" "$OPT/assets/icons"
+install -m644 "$SRC"/assets/fonts/* "$OPT/assets/fonts/"
+install -m644 "$SRC"/assets/icons/* "$OPT/assets/icons/"
 chmod 755 "$OPT"/bin/*
 "$PY" -m compileall -q "$OPT/cctv_desktop" "$LIB" >/dev/null || true
 
