@@ -7,7 +7,7 @@ A Linux desktop app for Dahua NVRs — low-latency live view, on-device AI perso
 <br><a href="README.th.md">ภาษาไทย</a> · <a href="https://goragodwiriya.github.io/cctv-desktop/">Website</a> · <a href="https://github.com/goragodwiriya/cctv-desktop/releases/latest">Download</a>
 </p>
 
-![CCTV Desktop main window (illustration)](docs/screenshot.svg)
+![CCTV Desktop main window (illustration)](docs/screenshot.png)
 
 > The user interface is currently in Thai.
 

@@ -7,7 +7,7 @@
 <br><a href="README.md">English</a> · <a href="https://goragodwiriya.github.io/cctv-desktop/">เว็บไซต์โปรเจ็ค</a> · <a href="https://github.com/goragodwiriya/cctv-desktop/releases/latest">ดาวน์โหลด</a>
 </p>
 
-![หน้าจอ CCTV Desktop (ภาพประกอบ)](docs/screenshot.svg)
+![หน้าจอ CCTV Desktop (ภาพประกอบ)](docs/screenshot.png)
 
 ## ความสามารถ
 
