@@ -20,6 +20,8 @@ A Linux desktop app for Dahua NVRs — low-latency live view, on-device AI perso
 - **Ignore zones** per camera (a street, a swaying tree, …).
 - **Playback** of NVR recordings with a zoomable timeline.
 - **Everything is configurable in the app** — no config files to edit. One click opens the NVR's web interface.
+- Click a desktop alert to open that camera. Closing the window keeps the app in the system tray, so it reopens instantly (`Ctrl+Q` quits; can be turned off in settings).
+- Click a desktop alert to open that camera. Closing the window keeps the app in the system tray, so it reopens instantly (`Ctrl+Q` quits; can be turned off in settings).
 - Pop-out windows per camera, always-on-top, full screen, remembers the last view, single instance.
 
 ## Install

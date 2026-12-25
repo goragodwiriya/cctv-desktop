@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (QComboBox, QDateEdit, QHBoxLayout, QLabel, QPushB
                                QWidget)
 
 from . import config as C
-from .detector import label_th
+from .labels import label_th
 from .nvr import Nvr
 from .theme import heading, icon
 from .widgets import MpvView, local_to_pts, pts_to_local

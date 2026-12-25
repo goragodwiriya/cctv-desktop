@@ -21,11 +21,11 @@ from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtGui import QAction, QColor, QIcon, QImageReader, QKeySequence, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDateEdit, QDialog, QDialogButtonBox,
                                QDockWidget, QGridLayout, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
-                               QMainWindow, QMenu, QMessageBox, QPushButton, QSizePolicy, QToolBar, QVBoxLayout,
-                               QWidget)
+                               QMainWindow, QMenu, QMessageBox, QPushButton, QSizePolicy, QSystemTrayIcon, QToolBar,
+                               QVBoxLayout, QWidget)
 
 from . import config as C
-from .detector import label_th
+from .labels import label_th
 from .settings import SettingsDialog, needs_reload, open_nvr_web
 from .theme import apply_theme, heading, icon
 from .widgets import LIVE_DISCONNECTED, EngineClient, MpvView, apply_pending_on_top, set_on_top
@@ -446,6 +446,8 @@ class MainWindow(QMainWindow):
         self.popouts = app.popouts
         self.playback = None
         self._auto_dock = False   # True ขณะที่โปรแกรมซ่อน/แสดงแผงเอง (เต็มจอ, ปิดหน้าต่าง)
+        self._parked = False      # ย่ออยู่ใน tray (หยุดสตรีมภาพสดไว้)
+        self.force_close = False  # ปิดจริง (สร้างหน้าต่างใหม่ตามค่าตั้ง) ไม่ย่อลง tray
 
         self.grid_host = QWidget()
         self.grid_host.setObjectName('cameraWall')
@@ -492,6 +494,9 @@ class MainWindow(QMainWindow):
 
     def showEvent(self, e):
         super().showEvent(e)
+        if self._parked:
+            self._parked = False
+            self.relayout()
         apply_pending_on_top(self)
 
     def _dock_visibility(self, visible: bool):
@@ -584,6 +589,10 @@ class MainWindow(QMainWindow):
         full.triggered.connect(self.toggle_full)
         nav.addAction(full)
         self.addAction(full)
+        leave = QAction(self)
+        leave.setShortcut(QKeySequence('Ctrl+Q'))
+        leave.triggered.connect(self.app.quit)
+        self.addAction(leave)
         esc = QAction(self)
         esc.setShortcut(QKeySequence(Qt.Key_Escape))
         esc.triggered.connect(self.on_escape)
@@ -770,6 +779,17 @@ class MainWindow(QMainWindow):
         if cam_id is not None and ts is not None:
             self.playback.open_at(cam_id, ts)
 
+    def park(self):
+        """ซ่อนลง tray: หน้าต่างและตัวเล่นยังอยู่ (เปิดกลับได้ทันที) แต่หยุดสตรีมไม่ให้เปลืองเครื่อง"""
+        self._parked = True
+        self._pending_on_top = self.top_act.isChecked()
+        for t in self.tiles.values():
+            t.halt()
+        self._auto_dock = True
+        self.hide()
+        self._auto_dock = False
+        self.app.hint_tray()
+
     # ----- ข้อมูลจาก engine
 
     def on_engine_conn(self, on):
@@ -820,15 +840,22 @@ class MainWindow(QMainWindow):
             if t.isVisible():
                 t.update_title()
 
-    def closeEvent(self, e):
-        self._auto_dock = True
+    def _save_view(self):
         if not self.isFullScreen():
             self.settings.setValue('main/geometry', self.saveGeometry())
         self.settings.setValue('view/layout', self.layout_n)
         self.settings.setValue('view/zoom', self.zoom or 0)
         self.settings.setValue('view/quality', self.quality_mode)
+
+    def closeEvent(self, e):
+        self._save_view()
         if self.playback:
             self.playback.close()
+        if self.app.tray and not (self.app.quitting or self.force_close):
+            e.ignore()
+            self.park()
+            return
+        self._auto_dock = True
         for t in self.tiles.values():
             t.shutdown()
         self.app.win = None
@@ -891,12 +918,16 @@ SERVER_NAME = f'cctv-desktop-{os.getuid()}'
 
 
 class App(QObject):
+    discovered = Signal()
+
     def __init__(self, qapp: QApplication):
         super().__init__()
         C.ensure_dirs()
         self.cfg = C.load()
-        self.cams = C.cameras(self.cfg, discover=True)
+        self.cams = C.cameras(self.cfg)
         self.cam_by_id = {c['id']: c for c in self.cams}
+        self.tray: QSystemTrayIcon | None = None
+        self.quitting = False
         self.settings = QSettings('cctv-desktop', 'gui')
         self.popouts: dict[int, PopoutWindow] = {}
         self.win: MainWindow | None = None
@@ -909,7 +940,58 @@ class App(QObject):
         self.server.listen(SERVER_NAME)
         self.server.newConnection.connect(self._incoming)
         qapp.aboutToQuit.connect(self._quit)
+        qapp.commitDataRequest.connect(lambda *_: setattr(self, 'quitting', True))   # ออกจากระบบ: ไม่ขวางการปิด
+        self.discovered.connect(self.reload, Qt.QueuedConnection)
         self.detect.on_start()
+        self.discover()
+
+    def discover(self):
+        """ยังไม่เคยรู้รายชื่อกล้อง → ถาม NVR เบื้องหลัง (ไม่ให้หน้าต่างรอ NVR ก่อนแสดง)"""
+        cfg = self.cfg
+        if cfg.get('cameras') or not cfg['nvr']['host'] or C.read_channels_cache().get('list'):
+            return
+
+        def work():
+            C.cameras(cfg, discover=True)
+            if C.read_channels_cache().get('list'):
+                self.discovered.emit()
+        threading.Thread(target=work, daemon=True).start()
+
+    # ----- tray
+
+    def sync_tray(self):
+        want = bool(self.cfg['live'].get('close_to_tray', True)) and QSystemTrayIcon.isSystemTrayAvailable()
+        if want and not self.tray:
+            self.tray = QSystemTrayIcon(QApplication.instance().windowIcon(), self)
+            self.tray.setToolTip('กล้องวงจรปิด')
+            menu = QMenu()
+            menu.addAction('เปิดหน้าต่าง', self.show_main)
+            menu.addAction('ตั้งค่า…', self.open_settings)
+            menu.addSeparator()
+            menu.addAction('ออกจากโปรแกรม', self.quit)
+            self.tray_menu = menu
+            self.tray.setContextMenu(menu)
+            self.tray.activated.connect(
+                lambda why: why == QSystemTrayIcon.Trigger and self.show_main())
+            self.tray.show()
+        elif not want and self.tray:
+            self.tray.hide()
+            self.tray.deleteLater()
+            self.tray = None
+            self.show_main()
+        QApplication.instance().setQuitOnLastWindowClosed(self.tray is None)
+
+    def show_main(self):
+        bring_to_front(self.main_window())
+
+    def hint_tray(self):
+        if self.tray and not self.settings.value('tray/hinted', False, type=bool):
+            self.settings.setValue('tray/hinted', True)
+            self.tray.showMessage('กล้องวงจรปิดยังทำงานอยู่', 'คลิกไอคอนนี้เพื่อเปิดอีกครั้ง · คลิกขวาเพื่อออก')
+
+    def quit(self):
+        self.quitting = True
+        QApplication.instance().quit()
 
     # ----- คลิกไอคอนซ้ำ = ส่งคำสั่งมาที่โปรแกรมที่เปิดอยู่
 
@@ -952,6 +1034,7 @@ class App(QObject):
         if self.win is None:
             self.win = MainWindow(self)
             self.win.show()
+            self.sync_tray()
         return self.win
 
     # ----- ตั้งค่า
@@ -967,6 +1050,8 @@ class App(QObject):
             self.win.statusBar().showMessage('บันทึกค่าตั้งแล้ว' + (' — การตรวจจับกำลังเริ่มใหม่'
                                                                 if self.client.connected else ''), 6000)
         update_desktop_entry()
+        if self.tray or self.win:
+            self.sync_tray()
         if needs_reload(old, self.cfg):
             QTimer.singleShot(0, self.reload)   # ออกจาก slot ของหน้าต่างเดิมก่อนค่อยปิดมัน
 
@@ -976,21 +1061,23 @@ class App(QObject):
         qapp.setQuitOnLastWindowClosed(False)
         try:
             pops = list(self.popouts)
-            had_win = self.win is not None
+            had_win = self.win is not None and self.win.isVisible()   # ย่ออยู่ใน tray → ไม่ต้องเด้งขึ้นมา
             for w in list(self.popouts.values()):
                 w.close()
             if self.win:
+                self.win.force_close = True
                 self.win.close()
             self.cfg = C.load()
-            self.cams = C.cameras(self.cfg, discover=True)
+            self.cams = C.cameras(self.cfg)
             self.cam_by_id = {c['id']: c for c in self.cams}
-            if had_win or not pops:
+            if had_win or not (pops or self.tray):
                 self.main_window()
             for cid in pops:
                 if cid in self.cam_by_id:
                     self.open_popout(cid)
+            self.discover()
         finally:
-            qapp.setQuitOnLastWindowClosed(True)
+            qapp.setQuitOnLastWindowClosed(self.tray is None)
 
     def open_popout(self, cam_id: int, on_top: bool | None = None):
         cam = self.cam_by_id.get(cam_id)

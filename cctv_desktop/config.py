@@ -75,6 +75,7 @@ DEFAULTS: dict = {
         'low_latency': True,
         'show_boxes': True,
         'popout_on_top': True,       # หน้าต่างแยกของกล้องอยู่บนสุดเป็นค่าเริ่มต้น
+        'close_to_tray': True,       # ปิดหน้าต่างหลัก = ย่อลง tray (เปิดกลับได้ทันที)
     },
     'retention_days': 30,
 }

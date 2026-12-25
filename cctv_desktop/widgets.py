@@ -12,7 +12,7 @@ from PySide6.QtNetwork import QLocalSocket
 from PySide6.QtWidgets import QWidget
 
 from . import config as C
-from .detector import label_th
+from .labels import label_th
 
 locale.setlocale(locale.LC_NUMERIC, 'C')   # libmpv ต้องการ LC_NUMERIC=C (Qt ตั้ง locale ตามระบบ)
 import mpv  # noqa: E402

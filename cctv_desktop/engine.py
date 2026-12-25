@@ -19,6 +19,7 @@ import signal
 import socket
 import sqlite3
 import subprocess
+import tempfile
 import threading
 import time
 
@@ -28,7 +29,8 @@ from PIL import Image, ImageDraw
 
 from . import config as C
 from . import models
-from .detector import Detector, label_th
+from .detector import Detector
+from .labels import label_th
 
 log = logging.getLogger('cctv.engine')
 
@@ -150,40 +152,106 @@ class Broadcaster:
 # ---------------------------------------------------------------- แจ้งเตือน
 
 class Notifier:
+    """เดสก์ท็อปกับ Telegram แยกคิว/เธรดกัน: เน็ตช้าต้องไม่ทำให้แจ้งเตือนบนจอช้าตาม"""
+
+    MAX_WAITING = 8             # จำนวน notify-send ที่รอให้กดค้างไว้พร้อมกันได้
+
     def __init__(self, cfg):
         self.cfg = cfg['notify']
-        self.q: queue.Queue = queue.Queue(maxsize=50)
-        threading.Thread(target=self._run, name='notifier', daemon=True).start()
+        self.desktop_q: queue.Queue = queue.Queue(maxsize=50)
+        self.telegram_q: queue.Queue = queue.Queue(maxsize=50)
+        self.waiting: collections.deque[subprocess.Popen] = collections.deque()
+        self.can_click = None
+        for name, q, fn in (('notify-desktop', self.desktop_q, self._desktop),
+                            ('notify-telegram', self.telegram_q, self._telegram)):
+            threading.Thread(target=self._run, args=(q, fn), name=name, daemon=True).start()
 
-    def send(self, title, body, image=None, urgent=False):
-        try:
-            self.q.put_nowait((title, body, image, urgent))
-        except queue.Full:
-            pass
+    def send(self, title, body, image=None, urgent=False, cam=None):
+        for q in (self.desktop_q, self.telegram_q):
+            try:
+                q.put_nowait((title, body, image, urgent, cam))
+            except queue.Full:
+                pass
 
-    def _run(self):
-        import requests
+    def _run(self, q, fn):
         while True:
-            title, body, image, urgent = self.q.get()
-            if self.cfg.get('desktop') and shutil.which('notify-send'):
-                icon = image or C.APP_ICON
-                subprocess.run(['notify-send', '-a', 'กล้องวงจรปิด', '-i', icon, '-u',
-                                'critical' if urgent else 'normal', title, body],
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10, check=False)
-            token = (self.cfg.get('telegram_bot_token') or '').strip()
-            chat = str(self.cfg.get('telegram_chat_id') or '').strip()
-            if token and chat:
-                try:
-                    base = f'https://api.telegram.org/bot{token}/'
-                    if image and os.path.exists(image):
-                        with open(image, 'rb') as f:
-                            requests.post(base + 'sendPhoto', data={'chat_id': chat, 'caption': f'{title}\n{body}'},
-                                          files={'photo': f}, timeout=20)
-                    else:
-                        requests.post(base + 'sendMessage', data={'chat_id': chat, 'text': f'{title}\n{body}'},
-                                      timeout=15)
-                except Exception as e:  # noqa: BLE001
-                    log.warning('telegram: %s', e)
+            item = q.get()
+            try:
+                fn(*item)
+            except Exception as e:  # noqa: BLE001 — พลาดครั้งเดียวต้องไม่ทำให้เธรดตาย
+                log.warning('%s: %s', threading.current_thread().name, C.redact(str(e)))
+
+    def _clickable(self) -> bool:
+        """notify-send 0.7.10+ มี --action (กดแจ้งเตือนแล้วรู้ผล)"""
+        if self.can_click is None:
+            out = subprocess.run(['notify-send', '--help'], capture_output=True, text=True, timeout=10, check=False)
+            self.can_click = '--action' in out.stdout
+        return self.can_click
+
+    def _desktop(self, title, body, image, urgent, cam):
+        if not (self.cfg.get('desktop') and shutil.which('notify-send')):
+            return
+        cmd = ['notify-send', '-a', 'กล้องวงจรปิด', '-i', image or C.APP_ICON, '-u', 'critical' if urgent else 'normal']
+        if cam is None or not self._clickable():
+            subprocess.run([*cmd, title, body], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           timeout=10, check=False)
+            return
+        # --action ทำให้ notify-send รอจนแจ้งเตือนถูกปิด จึงรอผลในเธรดแยก
+        proc = subprocess.Popen([*cmd, '--action=default=เปิดดู', title, body], stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, text=True)
+        self.waiting.append(proc)
+        while len(self.waiting) > self.MAX_WAITING:
+            self.waiting.popleft().kill()
+        threading.Thread(target=self._wait_click, args=(proc, cam), name='notify-click', daemon=True).start()
+
+    def _wait_click(self, proc, cam):
+        try:
+            out, _ = proc.communicate(timeout=3600)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.communicate()
+            return
+        if out.strip() == 'default':
+            try:
+                open_camera(cam)
+            except OSError as e:
+                log.warning('เปิดกล้องจากแจ้งเตือนไม่ได้: %s', e)
+
+    def _telegram(self, title, body, image, urgent, cam):
+        token = (self.cfg.get('telegram_bot_token') or '').strip()
+        chat = str(self.cfg.get('telegram_chat_id') or '').strip()
+        if not (token and chat):
+            return
+        import requests
+        base = f'https://api.telegram.org/bot{token}/'
+        try:
+            if image and os.path.exists(image):
+                with open(image, 'rb') as f:
+                    requests.post(base + 'sendPhoto', data={'chat_id': chat, 'caption': f'{title}\n{body}'},
+                                  files={'photo': f}, timeout=20)
+            else:
+                requests.post(base + 'sendMessage', data={'chat_id': chat, 'text': f'{title}\n{body}'}, timeout=15)
+        except requests.RequestException as e:
+            log.warning('telegram: %s', str(e).replace(token, '***'))
+
+
+def open_camera(cam_id: int):
+    """เปิดกล้องในหน้าต่างหลัก: GUI เปิดอยู่ (รวมถึงย่ออยู่ใน tray) ส่งคำสั่งให้เลย ไม่งั้นเปิดโปรแกรมใหม่"""
+    argv = ['--cam', str(cam_id)]
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            s.settimeout(1)
+            s.connect(os.path.join(tempfile.gettempdir(), f'cctv-desktop-{os.getuid()}'))   # QLocalServer ของ GUI
+            s.sendall((json.dumps(argv) + '\n').encode())
+            s.recv(1)   # รอ GUI ปิดการเชื่อมต่อ = รับคำสั่งแล้ว
+        return
+    except OSError:
+        pass
+    cmd = [str(C.APP_DIR / 'bin' / 'cctv-desktop'), *argv]
+    if shutil.which('systemd-run'):   # แยกออกจาก cgroup ของ service: หยุด engine แล้วหน้าต่างต้องไม่ปิดตาม
+        cmd = ['systemd-run', '--user', '--scope', '--collect', '--quiet', *cmd]
+    proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, start_new_session=True)
+    threading.Thread(target=proc.wait, daemon=True).start()
 
 
 # ---------------------------------------------------------------- ตรวจความเคลื่อนไหว
@@ -411,7 +479,8 @@ class Engine:
         else:
             if st.offline_notified and self.cfg['notify'].get('camera_status'):
                 self.notifier.send(f"{cam['name']}: กลับมาออนไลน์",
-                                   f"{dt.datetime.now():%H:%M:%S} · หลุดไป {th_duration(time.time() - st.offline_notified)}")
+                                   f"{dt.datetime.now():%H:%M:%S} · หลุดไป {th_duration(time.time() - st.offline_notified)}",
+                                   cam=cam["id"])
             st.offline_since = None
             st.offline_notified = 0.0
 
@@ -473,7 +542,7 @@ class Engine:
             return
         st.last_notify = now
         body = dt.datetime.now().strftime('%H:%M:%S') + (f' · มั่นใจ {score * 100:.0f}%' if score else '')
-        self.notifier.send(f"พบ{label_th(kind)} — {cam['name']}", body, snap, urgent=kind == 'person')
+        self.notifier.send(f"พบ{label_th(kind)} — {cam['name']}", body, snap, urgent=kind == 'person', cam=cam['id'])
 
     def _emit_event(self, eid):
         ev = self.store.get(eid)
@@ -524,7 +593,7 @@ class Engine:
                     st.offline_notified = st.offline_since
                     cam = self.cam_by_id[cam_id]
                     self.notifier.send(f"{cam['name']}: ขาดการเชื่อมต่อ",
-                                       f"ตั้งแต่ {dt.datetime.fromtimestamp(st.offline_since):%H:%M:%S}", urgent=True)
+                                       f"ตั้งแต่ {dt.datetime.fromtimestamp(st.offline_since):%H:%M:%S}", urgent=True, cam=cam_id)
 
     def run(self):
         self.ipc.start()

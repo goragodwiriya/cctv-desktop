@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QCheckBox, QComb
 
 from . import __version__, models
 from . import config as C
-from .detector import COCO, label_th
+from .labels import COCO, label_th
 from .theme import heading, icon
 
 MODELS = [('yolox_nano', 'nano — เร็วที่สุด แม่นน้อยที่สุด'), ('yolox_tiny', 'tiny — เร็ว (~23 ms/ภาพ)'),
@@ -618,6 +618,9 @@ class SettingsDialog(QDialog):
         self.pop_top = QCheckBox('หน้าต่างแยกของกล้องอยู่บนสุดเป็นค่าเริ่มต้น')
         self.pop_top.setChecked(bool(lv.get('popout_on_top', True)))
         f.addRow(self.pop_top)
+        self.to_tray = QCheckBox('ปิดหน้าต่างหลักแล้วย่อลง tray (เปิดกลับได้ทันที · ออกจากโปรแกรมที่เมนูไอคอน หรือ Ctrl+Q)')
+        self.to_tray.setChecked(bool(lv.get('close_to_tray', True)))
+        f.addRow(self.to_tray)
         return w
 
     # ------------------------------------------------------------ บันทึก
@@ -693,7 +696,7 @@ class SettingsDialog(QDialog):
             'grid_quality': self.grid_q.currentData(), 'single_quality': self.single_q.currentData(),
             'hwdec': self.hwdec.currentText().strip() or HWDEC[0], 'low_latency': self.low_lat.isChecked(),
             'show_boxes': self.show_boxes.isChecked(), 'show_zones': self.show_zones.isChecked(),
-            'popout_on_top': self.pop_top.isChecked()})
+            'popout_on_top': self.pop_top.isChecked(), 'close_to_tray': self.to_tray.isChecked()})
         return cfg
 
     def _save(self):

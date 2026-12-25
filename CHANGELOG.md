@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Click a desktop alert to open that camera (needs `notify-send` with `--action`; older versions show the alert as before).
+- Closing the main window now keeps the app in the system tray with live streams stopped, so it reopens instantly. Quit from the tray menu or `Ctrl+Q`; turn this off in Settings → Live view.
+- Faster start: the window no longer loads the AI libraries, and no longer waits for the NVR when the camera list is not known yet.
+- Fix: a slow Telegram upload no longer delays desktop alerts, and a hung `notify-send` no longer stops all later alerts.
+
 ## 1.1.0 — 2026-12-08
 
 - Refresh the desktop interface with a dark theme, bundled Thai fonts and consistent toolbar icons.
