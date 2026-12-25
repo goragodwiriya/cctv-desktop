@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.0 — 2026-12-26
 
 - Click a desktop alert to open that camera (needs `notify-send` with `--action`; older versions show the alert as before).
 - Closing the main window now keeps the app in the system tray with live streams stopped, so it reopens instantly. Quit from the tray menu or `Ctrl+Q`; turn this off in Settings → Live view.

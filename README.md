@@ -31,7 +31,7 @@ A Linux desktop app for Dahua NVRs — low-latency live view, on-device AI perso
 Download `cctv-desktop_<version>_amd64.deb` from [Releases](https://github.com/goragodwiriya/cctv-desktop/releases/latest), then:
 
 ```bash
-sudo apt install ./cctv-desktop_1.1.0_amd64.deb
+sudo apt install ./cctv-desktop_1.2.0_amd64.deb
 ```
 
 The package bundles Python and all Python libraries under `/opt/cctv-desktop`; no pip needed.
