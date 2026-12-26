@@ -9,14 +9,13 @@ import unittest
 from unittest import mock
 
 import av
-import mpv
 import numpy as np
 from PySide6.QtCore import QEvent
 from PySide6.QtWidgets import QApplication, QDialog, QSystemTrayIcon
 
 from cctv_desktop import config as C
 from cctv_desktop import engine, gui, i18n
-from cctv_desktop.widgets import MpvView, pts_to_local
+from cctv_desktop.widgets import MpvView, mpv, pts_to_local
 
 VIDEO = os.path.join(os.environ['TMPDIR'], 'cam.mp4')
 _mpv_init = mpv.MPV.__init__

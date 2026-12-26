@@ -108,7 +108,7 @@ class EngineProcess(unittest.TestCase):
         self.assertTrue(wait_for(self.pid, 30), self.log())
         first = self.pid()
         second = subprocess.run(winapi.command('engine'), timeout=30)
-        self.assertEqual((second.returncode, self.pid()), (0, first), 'ต้องมี engine ได้ตัวเดียว')
+        self.assertEqual((second.returncode, self.pid()), (0, first), 'ต้องมี engine ได้ตัวเดียว\n' + self.log())
         time.sleep(1.1)
         C.save({**C.load(), 'retention_days': 7})
         self.assertTrue(wait_for(lambda: self.pid() not in (None, first), 30), 'ต้องเริ่มใหม่เมื่อค่าตั้งเปลี่ยน\n' + self.log())
