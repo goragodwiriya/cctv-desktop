@@ -15,6 +15,8 @@ Comment: Python from python-build-standalone (https://github.com/astral-sh/pytho
  PySide6/Qt (LGPL-3.0, dynamically linked), PyAV (BSD-3-Clause) with FFmpeg
  (LGPL-2.1+), ONNX Runtime (MIT), NumPy (BSD-3-Clause), python-mpv (LGPL-2.1+ / GPL-2.0+),
  Pillow (MIT-CMU), Requests (Apache-2.0).
+ The Windows installer also includes libmpv (LGPL-2.1+ build, dynamically linked,
+ https://github.com/zhongfly/mpv-winbuild), PyWinRT (MIT) and the Microsoft Visual C++ runtime.
  YOLOX models downloaded at runtime: Apache-2.0 (Megvii).
 
 License: MIT

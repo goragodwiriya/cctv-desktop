@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.4.0 — unreleased
+
+- Windows 10 (1809 or later) and Windows 11: live view, detection in the background, alerts that open the camera when clicked, tray, always on top and playback, with a per-user installer that needs no administrator rights.
+- Installer and tests run on GitHub Actions for every change.
+
 ## 1.3.0 — 2026-12-26
 
 - English and Thai interface, including alerts, the tray menu and the application menu. It follows the system language, or choose one at the top of the settings window; the change applies on save.

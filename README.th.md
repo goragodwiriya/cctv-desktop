@@ -3,7 +3,7 @@
 <h1 align="center">CCTV Desktop</h1>
 
 <p align="center">
-โปรแกรมดูกล้องวงจรปิดบน Linux สำหรับ Dahua NVR — ภาพสดหน่วงต่ำ ตรวจจับคนด้วย AI แจ้งเตือน และย้อนดูภาพบันทึก
+โปรแกรมดูกล้องวงจรปิดบน Linux และ Windows สำหรับ Dahua NVR — ภาพสดหน่วงต่ำ ตรวจจับคนด้วย AI แจ้งเตือน และย้อนดูภาพบันทึก
 <br><a href="README.md">English</a> · <a href="https://goragodwiriya.github.io/cctv-desktop/">เว็บไซต์โปรเจ็ค</a> · <a href="https://github.com/goragodwiriya/cctv-desktop/releases/latest">ดาวน์โหลด</a>
 </p>
 
@@ -11,14 +11,13 @@
 
 ## ความสามารถ
 
-- **ภาพสดหน่วงต่ำ** ถอดรหัสด้วย GPU (libmpv + VAAPI) · ตารางหลายกล้องใช้ sub-stream (SD) ดูกล้องเดียวใช้ main stream (HD) อัตโนมัติ
+- **ภาพสดหน่วงต่ำ** ถอดรหัสด้วย GPU (libmpv · VAAPI บน Linux, Direct3D 11 บน Windows) · ตารางหลายกล้องใช้ sub-stream (SD) ดูกล้องเดียวใช้ main stream (HD) อัตโนมัติ
 - **ตรวจจับคน รถ สัตว์** ด้วย YOLOX (ONNX Runtime) ทำงานบนเครื่องเอง ไม่ส่งภาพออกไปไหน · ตรวจ AI เฉพาะตอนมีความเคลื่อนไหวเพื่อประหยัด CPU
 - **รายการเหตุการณ์** พร้อมภาพนิ่ง ดับเบิลคลิกเพื่อดูภาพบันทึกช่วงนั้นจาก NVR
 - **แจ้งเตือน** บนเดสก์ท็อป และ Telegram (ส่งภาพ) · แจ้งเมื่อกล้องหลุดและกลับมา
 - **พื้นที่ไม่ตรวจจับ** รายกล้อง เช่นถนนหน้าบ้าน หรือต้นไม้ที่ไหว
 - **ย้อนดูภาพบันทึก** จาก NVR พร้อมแถบเวลาซูมได้
 - **ตั้งค่าทุกอย่างในโปรแกรม** ไม่ต้องแก้ไฟล์ · ปุ่มเปิดเว็บ NVR
-- กดแจ้งเตือนบนเดสก์ท็อปแล้วเปิดกล้องตัวนั้น · ปิดหน้าต่างแล้วย่อลง tray เปิดกลับได้ทันที (`Ctrl+Q` ออกจากโปรแกรม · ปิดตัวเลือกนี้ได้ในการตั้งค่า)
 - กดแจ้งเตือนบนเดสก์ท็อปแล้วเปิดกล้องตัวนั้น · ปิดหน้าต่างแล้วย่อลง tray เปิดกลับได้ทันที (`Ctrl+Q` ออกจากโปรแกรม · ปิดตัวเลือกนี้ได้ในการตั้งค่า)
 - ใช้ได้ทั้งภาษาไทยและอังกฤษ (ตามภาษาของระบบ หรือเลือกเองที่มุมขวาบนของหน้าต่างตั้งค่า)
 - หน้าต่างแยกต่อกล้อง, อยู่บนสุด, เต็มจอ, จำมุมมองล่าสุด, เปิดได้โปรแกรมเดียว
@@ -38,7 +37,14 @@ sudo apt install ./cctv-desktop_1.3.0_amd64.deb
 
 ถอนการติดตั้ง: `sudo apt remove cctv-desktop` (ค่าตั้งและเหตุการณ์ใน `~/.config/cctv-desktop` และ `~/.local/share/cctv-desktop` ยังอยู่)
 
-### จาก source (ไม่ต้องใช้ sudo)
+### Windows 10 (1809 ขึ้นไป) และ 11 แบบ 64 บิต
+
+เปิดไฟล์ `cctv-desktop-<version>-setup.exe` ติดตั้งเฉพาะผู้ใช้ปัจจุบัน ไม่ต้องใช้สิทธิ์ผู้ดูแลระบบ มี Python และไลบรารีครบในตัว
+ตัวติดตั้งไม่ได้เซ็นดิจิทัล Windows อาจขึ้น "Windows protected your PC" ให้กด **More info → Run anyway**
+
+ถอนการติดตั้งจาก Settings → Apps ของ Windows (ค่าตั้งและเหตุการณ์ยังอยู่)
+
+### จาก source (Linux ไม่ต้องใช้ sudo)
 
 ```bash
 git clone https://github.com/goragodwiriya/cctv-desktop.git
@@ -57,6 +63,17 @@ packaging/build-deb.sh     # → dist/cctv-desktop_<version>_amd64.deb
 ```
 
 ต้องมี `uv`, `dpkg-deb`, `binutils` และ `inkscape` หรือ `rsvg-convert` · GitHub Actions สร้างให้อัตโนมัติเมื่อ push tag `v*`
+
+### สร้างตัวติดตั้ง Windows เอง
+
+ทำบน Windows ที่มี [uv](https://docs.astral.sh/uv/) และ [Inno Setup 6](https://jrsoftware.org/isinfo.php):
+
+```bash
+uv run --no-project --python 3.12 --with pillow packaging/build_windows.py   # → build/windows/app
+iscc /DVersion=1.4.0 packaging\windows.iss                                   # → dist\cctv-desktop-1.4.0-setup.exe
+```
+
+GitHub Actions ทำแบบเดียวกัน แล้วลองติดตั้ง เปิด ติดตั้งทับ และถอนให้ด้วย (`.github/workflows/windows.yml`)
 
 ## ใช้งาน
 
@@ -147,6 +164,8 @@ cctv-desktop --settings            # หน้าตั้งค่า
 
 ภาพที่กดบันทึกเองอยู่ที่ `~/Pictures/cctv/` · ตำแหน่งหน้าต่าง มุมมอง และโหมดตรวจจับ อยู่ที่ `~/.config/cctv-desktop/gui.conf`
 
+บน Windows ค่าตั้งอยู่ที่ `%APPDATA%\cctv-desktop` ส่วนข้อมูลและ log (`gui.log`, `engine.log`) อยู่ที่ `%LOCALAPPDATA%\cctv-desktop`
+
 ## ข้อควรรู้เกี่ยวกับ NVR
 
 - ทดสอบกับ Dahua NVR (HTTP CGI + RTSP) · NVR ยี่ห้ออื่นที่ใช้เฟิร์มแวร์ของ Dahua (OEM) น่าจะใช้ได้ · กล้อง RTSP ทั่วไปเพิ่มแบบ "กำหนดเอง" ได้ (ภาพสด + ตรวจจับ แต่ย้อนดูไม่ได้)
@@ -157,10 +176,10 @@ cctv-desktop --settings            # หน้าตั้งค่า
 
 | ส่วน | ทำอะไร | ทำงานด้วย |
 |---|---|---|
-| **engine** (`cctv-engine.service`, systemd --user) | ต่อ sub-stream ของทุกกล้องค้างไว้ ตรวจความเคลื่อนไหว ตรวจจับด้วย AI บันทึกเหตุการณ์ และแจ้งเตือน | PyAV (FFmpeg) + ONNX Runtime (YOLOX) |
-| **GUI** (`cctv-desktop`) | ภาพสด กรอบตรวจจับ รายการเหตุการณ์ ย้อนดู ตั้งค่า | Qt (PySide6) + libmpv (VAAPI) |
+| **engine** (`cctv-engine.service`, systemd --user · บน Windows เป็นโปรเซสเบื้องหลัง) | ต่อ sub-stream ของทุกกล้องค้างไว้ ตรวจความเคลื่อนไหว ตรวจจับด้วย AI บันทึกเหตุการณ์ และแจ้งเตือน | PyAV (FFmpeg) + ONNX Runtime (YOLOX) |
+| **GUI** (`cctv-desktop`) | ภาพสด กรอบตรวจจับ รายการเหตุการณ์ ย้อนดู ตั้งค่า | Qt (PySide6) + libmpv |
 
-งานหนักทั้งหมด (ถอดรหัสวิดีโอ แสดงผล และ AI) รันในไลบรารี native ส่วน Python ทำหน้าที่ประสานงาน · GUI รับกรอบตรวจจับจาก engine ผ่าน Unix socket
+งานหนักทั้งหมด (ถอดรหัสวิดีโอ แสดงผล และ AI) รันในไลบรารี native ส่วน Python ทำหน้าที่ประสานงาน · GUI รับกรอบตรวจจับจาก engine ผ่าน Unix socket (Windows ใช้ named pipe)
 
 ```bash
 systemctl --user status cctv-engine
@@ -169,4 +188,4 @@ journalctl --user -u cctv-engine -f
 
 ## สัญญาอนุญาต
 
-[MIT](LICENSE) · โมเดล YOLOX: Apache-2.0 (Megvii) · ไลบรารีที่รวมใน .deb ดูที่ [packaging/copyright](packaging/copyright)
+[MIT](LICENSE) · โมเดล YOLOX: Apache-2.0 (Megvii) · ไลบรารีที่รวมมาด้วยดูที่ [packaging/copyright](packaging/copyright)
