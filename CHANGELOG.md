@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.1 — 2026-12-26
+
+- Fix: with "always on top" enabled, reopening the window from the system tray showed no video until the app was restarted.
+- Fix: quitting while the window is in the tray now shuts the video players down first.
+
 ## 1.2.0 — 2026-12-26
 
 - Click a desktop alert to open that camera (needs `notify-send` with `--action`; older versions show the alert as before).

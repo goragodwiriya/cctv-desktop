@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import calendar
+import ctypes
 import json
 import locale
 import time
@@ -30,26 +31,60 @@ def pts_to_local(pts: float) -> float:
     return time.mktime(time.gmtime(pts)) + (pts % 1)
 
 
+class _XClientMessage(ctypes.Structure):
+    _fields_ = [('type', ctypes.c_int), ('serial', ctypes.c_ulong), ('send_event', ctypes.c_int),
+                ('display', ctypes.c_void_p), ('window', ctypes.c_ulong), ('message_type', ctypes.c_ulong),
+                ('format', ctypes.c_int), ('data', ctypes.c_long * 5)]
+
+
+class _XEvent(ctypes.Union):
+    _fields_ = [('client', _XClientMessage), ('pad', ctypes.c_long * 24)]
+
+
+def _x11_set_above(wid: int, on: bool) -> None:
+    """ขอให้ window manager ตั้ง/ยกเลิก _NET_WM_STATE_ABOVE (หน้าต่างต้องแสดงอยู่)"""
+    x = ctypes.CDLL('libX11.so.6')
+    x.XOpenDisplay.restype = ctypes.c_void_p
+    x.XInternAtom.restype = x.XDefaultRootWindow.restype = ctypes.c_ulong
+    disp = x.XOpenDisplay(None)
+    if not disp:
+        return
+    d = ctypes.c_void_p(disp)
+    ev = _XEvent()
+    c = ev.client
+    c.type, c.window, c.format = 33, wid, 32               # 33 = ClientMessage
+    c.message_type = x.XInternAtom(d, b'_NET_WM_STATE', 0)
+    c.data[0] = int(on)                                    # 1 = เพิ่ม, 0 = เอาออก
+    c.data[1] = x.XInternAtom(d, b'_NET_WM_STATE_ABOVE', 0)
+    c.data[3] = 1                                          # มาจากโปรแกรมทั่วไป
+    mask = ctypes.c_long(0x180000)                         # SubstructureRedirect | SubstructureNotify
+    x.XSendEvent(d, ctypes.c_ulong(x.XDefaultRootWindow(d)), 0, mask, ctypes.byref(ev))
+    x.XCloseDisplay(d)
+
+
 def set_on_top(w: QWidget, on: bool) -> None:
     """ให้หน้าต่างอยู่บนสุดทับโปรแกรมอื่น
 
-    ตั้งที่ QWindow โดยตรง (ส่ง _NET_WM_STATE_ABOVE ให้ window manager) ไม่ใช้ QWidget.setWindowFlag
-    เพราะอันนั้นสร้างหน้าต่าง native ใหม่ → หน้าจอ mpv ที่ฝังด้วย window id จะดับ
-    ต้องเรียกหลังหน้าต่างแสดงแล้วเท่านั้น: ถ้าตั้งก่อน show() หน้าต่างลูกของ mpv จะเสีย (BadDrawable, mpv ค้าง)
-    หน้าต่างที่ยังไม่แสดงจะจำค่าไว้แล้วตั้งให้ตอนแสดงครั้งแรก (ดู apply_pending_on_top)
+    ส่งคำขอไปที่ window manager โดยตรง ไม่ใช้ flag WindowStaysOnTopHint ของ Qt (ทั้ง QWidget และ QWindow)
+    เพราะ Qt จะสร้างหน้าต่าง native ใหม่ตอน show() ครั้งถัดไป (เช่นเปิดกลับจาก tray) → จอ mpv ที่ฝังด้วย window id หายถาวร
+    window manager ลืมสถานะนี้ทุกครั้งที่หน้าต่างถูกซ่อน จึงจำค่าไว้แล้วตั้งให้หลังแสดง (ดู apply_pending_on_top)
     """
     w._pending_on_top = on
-    h = w.windowHandle()
-    if h is not None and w.isVisible():
-        h.setFlag(Qt.WindowStaysOnTopHint, on)
+    if w.windowHandle() is not None and w.isVisible():
+        try:
+            _x11_set_above(int(w.winId()), on)
+        except OSError:
+            pass
         w._pending_on_top = None
 
 
 def apply_pending_on_top(w: QWidget) -> None:
-    """เรียกใน showEvent: ตั้งค่าอยู่บนสุดที่ค้างไว้หลังหน้าต่างแสดงแล้ว"""
-    on = getattr(w, '_pending_on_top', None)
-    if on is not None:
-        QTimer.singleShot(0, lambda: set_on_top(w, on))
+    """เรียกใน showEvent: ตั้งค่าอยู่บนสุดที่ค้างไว้ หลัง window manager รับหน้าต่างไปแล้ว"""
+    def apply():
+        on = getattr(w, '_pending_on_top', None)
+        if on is not None:
+            set_on_top(w, on)
+    QTimer.singleShot(100, w, apply)
 
 
 def ass_escape(s: str) -> str:

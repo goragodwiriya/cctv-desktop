@@ -782,9 +782,9 @@ class MainWindow(QMainWindow):
     def park(self):
         """ซ่อนลง tray: หน้าต่างและตัวเล่นยังอยู่ (เปิดกลับได้ทันที) แต่หยุดสตรีมไม่ให้เปลืองเครื่อง"""
         self._parked = True
-        self._pending_on_top = self.top_act.isChecked()
         for t in self.tiles.values():
             t.halt()
+        self._pending_on_top = self.top_act.isChecked()   # ตั้งคืนหลังแสดงแล้ว
         self._auto_dock = True
         self.hide()
         self._auto_dock = False
@@ -991,6 +991,9 @@ class App(QObject):
 
     def quit(self):
         self.quitting = True
+        for w in (*self.popouts.values(), self.win):   # Qt ปิดให้เฉพาะหน้าต่างที่มองเห็น ตัวที่อยู่ใน tray ต้องปิดเอง
+            if w:
+                w.close()
         QApplication.instance().quit()
 
     # ----- คลิกไอคอนซ้ำ = ส่งคำสั่งมาที่โปรแกรมที่เปิดอยู่

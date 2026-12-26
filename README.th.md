@@ -29,7 +29,7 @@
 ดาวน์โหลด `cctv-desktop_<version>_amd64.deb` จากหน้า [Releases](https://github.com/goragodwiriya/cctv-desktop/releases/latest) แล้ว:
 
 ```bash
-sudo apt install ./cctv-desktop_1.2.0_amd64.deb
+sudo apt install ./cctv-desktop_1.2.1_amd64.deb
 ```
 
 แพ็กเกจรวม Python และไลบรารีทั้งหมดไว้ที่ `/opt/cctv-desktop` แล้ว ไม่ต้องใช้ pip
