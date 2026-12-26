@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.0 — 2026-12-26
+
+- English and Thai interface, including alerts, the tray menu and the application menu. It follows the system language, or choose one at the top of the settings window; the change applies on save.
+- Automated tests (`tests/run.sh`) for settings, detection, alerts, and the window, tray, always-on-top and quit behaviour.
+
 ## 1.2.1 — 2026-12-26
 
 - Fix: with "always on top" enabled, reopening the window from the system tray showed no video until the app was restarted.

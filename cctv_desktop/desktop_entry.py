@@ -20,6 +20,8 @@ import subprocess
 import sys
 
 from . import config as C
+from . import i18n
+from .i18n import tr
 
 APP_ID = 'cctv-desktop'
 APP_DIR = C.APP_DIR
@@ -62,20 +64,21 @@ def desktop_text() -> str:
     except Exception:  # noqa: BLE001
         cams, web = [], ''
     def label(name: str) -> str:   # "ดูหน้าบ้าน" แต่ "ดู Rabbit Hole"
-        return f'ดู{name}' if name and '\u0e00' <= name[0] <= '\u0e7f' else f'ดู {name}'
+        if i18n.language() == 'th' and name and '\u0e00' <= name[0] <= '\u0e7f':
+            return f'ดู{name}'
+        return tr('ดู {name}', name=name)
     actions = [(f'Cam{c["id"]}', label(c['name']), f'{exe} --cam {c["id"]}') for c in cams[:9]]
-    actions.append(('Playback', 'ย้อนดูภาพบันทึก', f'{exe} --playback {cams[0]["id"] if cams else 1}'))
+    actions.append(('Playback', tr('ย้อนดูภาพบันทึก'), f'{exe} --playback {cams[0]["id"] if cams else 1}'))
     if web:
-        actions.append(('NvrWeb', 'เปิดเว็บ NVR', f'xdg-open {web}'))
-    actions.append(('Settings', 'ตั้งค่า', f'{exe} --settings'))
+        actions.append(('NvrWeb', tr('เปิดเว็บ NVR'), f'xdg-open {web}'))
+    actions.append(('Settings', tr('ตั้งค่า'), f'{exe} --settings'))
     lines = [
         '[Desktop Entry]',
         'Type=Application',
         'Version=1.0',
-        'Name=กล้องวงจรปิด',
-        'Name[en]=CCTV Desktop',
+        'Name=' + tr('กล้องวงจรปิด'),
         'GenericName=CCTV Viewer',
-        'Comment=ดูกล้องสด ตรวจจับคนและความเคลื่อนไหว ย้อนดูภาพบันทึก',
+        'Comment=' + tr('ดูกล้องสด ตรวจจับคนและความเคลื่อนไหว ย้อนดูภาพบันทึก'),
         f'Exec={exe}',
         f'TryExec={exe}',
         f'Icon={APP_ID}',
@@ -117,24 +120,25 @@ def _dconf_list(key: str) -> list[str] | None:
 def pin_plank():
     """ปักหมุดใน Plank dock (ต่อท้ายรายการ)"""
     if not PLANK_DIR.is_dir():
-        return 'ไม่พบ Plank dock'
+        return tr('ไม่พบ Plank dock')
     key = '/net/launchpad/plank/docks/dock1/dock-items'
     items = _dconf_list(key)
     if items is None:
-        return 'อ่านค่าของ Plank ไม่ได้'
+        return tr('อ่านค่าของ Plank ไม่ได้')
     item = f'{APP_ID}.dockitem'
     (PLANK_DIR / item).write_text('[PlankDockItemPreferences]\n'
                                   f'Launcher=file://{DESKTOP_FILE}\n', 'utf-8')
     if item not in items:
         val = '[' + ', '.join(f"'{x}'" for x in items + [item]) + ']'
         subprocess.run(['dconf', 'write', key, val], check=False)
-    return 'ปักหมุดใน Plank dock แล้ว'
+    return tr('ปักหมุดใน Plank dock แล้ว')
 
 
 def main():
+    i18n.set_language(C.load().get('language'))
     install_icons()
     path = install_desktop_file()
-    print(f'เมนูโปรแกรม: {path}')
+    print(tr('เมนูโปรแกรม: {path}', path=path))
     if '--pin' in sys.argv:
         print(pin_plank())
 

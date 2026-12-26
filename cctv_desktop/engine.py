@@ -28,9 +28,10 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from . import config as C
-from . import models
+from . import i18n, models
 from .detector import Detector
-from .labels import label_th
+from .i18n import tr
+from .labels import kind_label
 
 log = logging.getLogger('cctv.engine')
 
@@ -191,13 +192,13 @@ class Notifier:
     def _desktop(self, title, body, image, urgent, cam):
         if not (self.cfg.get('desktop') and shutil.which('notify-send')):
             return
-        cmd = ['notify-send', '-a', 'กล้องวงจรปิด', '-i', image or C.APP_ICON, '-u', 'critical' if urgent else 'normal']
+        cmd = ['notify-send', '-a', tr('กล้องวงจรปิด'), '-i', image or C.APP_ICON, '-u', 'critical' if urgent else 'normal']
         if cam is None or not self._clickable():
             subprocess.run([*cmd, title, body], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                            timeout=10, check=False)
             return
         # --action ทำให้ notify-send รอจนแจ้งเตือนถูกปิด จึงรอผลในเธรดแยก
-        proc = subprocess.Popen([*cmd, '--action=default=เปิดดู', title, body], stdout=subprocess.PIPE,
+        proc = subprocess.Popen([*cmd, '--action=default=' + tr('เปิดดู'), title, body], stdout=subprocess.PIPE,
                                 stderr=subprocess.DEVNULL, text=True)
         self.waiting.append(proc)
         while len(self.waiting) > self.MAX_WAITING:
@@ -287,10 +288,10 @@ class Motion:
 def th_duration(sec: float) -> str:
     sec = int(sec)
     if sec < 60:
-        return f'{sec} วินาที'
+        return tr('{sec} วินาที', sec=sec)
     if sec < 3600:
-        return f'{sec // 60} นาที'
-    return f'{sec // 3600} ชม. {sec % 3600 // 60} นาที'
+        return tr('{v} นาที', v=sec // 60)
+    return tr('{v} ชม. {v2} นาที', v=sec // 3600, v2=sec % 3600 // 60)
 
 
 def in_zones(box, zones) -> bool:
@@ -433,6 +434,7 @@ class Engine:
     def __init__(self):
         C.ensure_dirs()
         self.cfg = C.load()
+        i18n.set_language(self.cfg.get('language'))
         self.cams = C.cameras(self.cfg, discover=True)
         self.cam_by_id = {c['id']: c for c in self.cams}
         self.store = EventStore(C.DB_PATH)
@@ -478,8 +480,8 @@ class Engine:
             st.offline_since = time.time() if prev is not None else None
         else:
             if st.offline_notified and self.cfg['notify'].get('camera_status'):
-                self.notifier.send(f"{cam['name']}: กลับมาออนไลน์",
-                                   f"{dt.datetime.now():%H:%M:%S} · หลุดไป {th_duration(time.time() - st.offline_notified)}",
+                self.notifier.send(tr('{name}: กลับมาออนไลน์', name=cam['name']),
+                                   tr('{v:%H:%M:%S} · หลุดไป {v2}', v=dt.datetime.now(), v2=th_duration(time.time() - st.offline_notified)),
                                    cam=cam["id"])
             st.offline_since = None
             st.offline_notified = 0.0
@@ -541,8 +543,8 @@ class Engine:
         if now - st.last_notify < float(n.get('cooldown', 60)):
             return
         st.last_notify = now
-        body = dt.datetime.now().strftime('%H:%M:%S') + (f' · มั่นใจ {score * 100:.0f}%' if score else '')
-        self.notifier.send(f"พบ{label_th(kind)} — {cam['name']}", body, snap, urgent=kind == 'person', cam=cam['id'])
+        body = dt.datetime.now().strftime('%H:%M:%S') + (tr(' · มั่นใจ {v:.0f}%', v=score * 100) if score else '')
+        self.notifier.send(tr('พบ{v} — {name}', v=kind_label(kind), name=cam['name']), body, snap, urgent=kind == 'person', cam=cam['id'])
 
     def _emit_event(self, eid):
         ev = self.store.get(eid)
@@ -592,8 +594,8 @@ class Engine:
                         and now - st.offline_since > float(n.get('offline_alert', 45))):
                     st.offline_notified = st.offline_since
                     cam = self.cam_by_id[cam_id]
-                    self.notifier.send(f"{cam['name']}: ขาดการเชื่อมต่อ",
-                                       f"ตั้งแต่ {dt.datetime.fromtimestamp(st.offline_since):%H:%M:%S}", urgent=True, cam=cam_id)
+                    self.notifier.send(tr('{name}: ขาดการเชื่อมต่อ', name=cam['name']),
+                                       tr('ตั้งแต่ {v:%H:%M:%S}', v=dt.datetime.fromtimestamp(st.offline_since)), urgent=True, cam=cam_id)
 
     def run(self):
         self.ipc.start()

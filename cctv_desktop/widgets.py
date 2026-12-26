@@ -13,13 +13,14 @@ from PySide6.QtNetwork import QLocalSocket
 from PySide6.QtWidgets import QWidget
 
 from . import config as C
-from .labels import label_th
+from .i18n import N_, tr
+from .labels import kind_label
 
 locale.setlocale(locale.LC_NUMERIC, 'C')   # libmpv ต้องการ LC_NUMERIC=C (Qt ตั้ง locale ตามระบบ)
 import mpv  # noqa: E402
 
 COLOR = {'person': '3C3CFF', 'motion': '00C8FF', 'default': '40FF40'}   # ASS ใช้ BGR
-LIVE_DISCONNECTED = 'ขาดการเชื่อมต่อ — กำลังลองใหม่'
+LIVE_DISCONNECTED = N_('ขาดการเชื่อมต่อ — กำลังลองใหม่')
 
 
 def local_to_pts(ts: float) -> float:
@@ -149,7 +150,7 @@ class MpvView(QWidget):
             return
         self.playing = False
         if self.live:
-            self.set_message('กำลังเชื่อมต่อ…')
+            self.set_message(tr('กำลังเชื่อมต่อ…'))
         self.mpv.loadfile(url, **file_opts)
 
     def stop(self):
@@ -177,7 +178,7 @@ class MpvView(QWidget):
                 return
             self.playing = False
             if self.live:
-                self.set_message(LIVE_DISCONNECTED)
+                self.set_message(tr(LIVE_DISCONNECTED))
                 self._retry.start(3000)
         elif kind == 'playing' and self.url:
             self._retry.stop()
@@ -241,7 +242,7 @@ class MpvView(QWidget):
                 px1, py1, px2, py2 = ml + x1 * vw, mt + y1 * vh, ml + x2 * vw, mt + y2 * vh
                 ev.append(self._rect(px1, py1, px2, py2, color, max(2, H // 300)))
                 ev.append(f'{{\\an1\\pos({px1:.0f},{py1 - 2:.0f})\\fs{int(fs * 0.8)}\\bord2\\3c&H000000&'
-                          f'\\1c&H{color}&}}{label_th(b["label"])} {b["score"] * 100:.0f}%')
+                          f'\\1c&H{color}&}}{kind_label(b["label"])} {b["score"] * 100:.0f}%')
         try:
             self.mpv.command('osd-overlay', id=1, format='ass-events', data='\n'.join(ev), res_x=W, res_y=H, z=0)
         except Exception:  # noqa: BLE001

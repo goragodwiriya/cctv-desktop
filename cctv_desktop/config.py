@@ -14,6 +14,8 @@ import re
 import time
 from urllib.parse import quote
 
+from .i18n import tr
+
 HOME = pathlib.Path.home()
 CONFIG_DIR = pathlib.Path(os.environ.get('XDG_CONFIG_HOME') or HOME / '.config') / 'cctv-desktop'
 DATA_DIR = pathlib.Path(os.environ.get('XDG_DATA_HOME') or HOME / '.local/share') / 'cctv-desktop'
@@ -78,6 +80,7 @@ DEFAULTS: dict = {
         'close_to_tray': True,       # ปิดหน้าต่างหลัก = ย่อลง tray (เปิดกลับได้ทันที)
     },
     'retention_days': 30,
+    'language': 'auto',              # auto = ตามระบบ · th | en
 }
 
 
@@ -176,7 +179,7 @@ def cameras(cfg: dict, discover: bool = False) -> list[dict]:
             else:
                 main = c['rtsp']
                 sub = c.get('rtsp_sub') or main
-            out.append({'id': i, 'name': c.get('name') or names.get(ch or 0) or f'กล้อง {i}',
+            out.append({'id': i, 'name': c.get('name') or names.get(ch or 0) or tr('กล้อง {i}', i=i),
                         'channel': int(ch) if ch else None, 'main': main, 'sub': sub,
                         'detect': c.get('detect', True), 'ignore': c.get('ignore') or []})
         return _apply_settings(cfg, out)
@@ -193,7 +196,7 @@ def cameras(cfg: dict, discover: bool = False) -> list[dict]:
     chans = cache.get('list') or [1]
     titles = cache.get('titles') or {}
     for ch in chans:
-        out.append({'id': ch, 'name': names.get(ch) or titles.get(str(ch)) or f'กล้อง {ch}', 'channel': ch,
+        out.append({'id': ch, 'name': names.get(ch) or titles.get(str(ch)) or tr('กล้อง {ch}', ch=ch), 'channel': ch,
                     'main': nvr_rtsp(cfg, ch, 0), 'sub': nvr_rtsp(cfg, ch, 1), 'detect': True, 'ignore': []})
     return _apply_settings(cfg, out)
 

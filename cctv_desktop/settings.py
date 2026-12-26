@@ -18,14 +18,17 @@ from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QCheckBox, QComb
 
 from . import __version__, models
 from . import config as C
-from .labels import COCO, label_th
+from .i18n import N_, tr
+from .labels import COCO, kind_label
 from .theme import heading, icon
 
-MODELS = [('yolox_nano', 'nano — เร็วที่สุด แม่นน้อยที่สุด'), ('yolox_tiny', 'tiny — เร็ว (~23 ms/ภาพ)'),
-          ('yolox_s', 's — สมดุล (~90–140 ms/ภาพ)'), ('yolox_m', 'm — แม่นที่สุด ช้าที่สุด (~220 ms/ภาพ)')]
+MODELS = [('yolox_nano', N_('nano — เร็วที่สุด แม่นน้อยที่สุด')), ('yolox_tiny', N_('tiny — เร็ว (~23 ms/ภาพ)')),
+          ('yolox_s', N_('s — สมดุล (~90–140 ms/ภาพ)')), ('yolox_m', N_('m — แม่นที่สุด ช้าที่สุด (~220 ms/ภาพ)'))]
 CLASSES = ['person', 'car', 'motorcycle', 'bicycle', 'truck', 'bus', 'dog', 'cat', 'bird']
 HWDEC = ['vaapi,auto-safe', 'auto-safe', 'no']
-QUALITIES = [('SD (sub-stream ประหยัด)', 'sd'), ('HD (main stream)', 'hd')]
+QUALITIES = [(N_('SD (sub-stream ประหยัด)'), 'sd'), ('HD (main stream)', 'hd')]
+
+THAI = 'ไทย'   # ชื่อภาษา ไม่ต้องแปล
 
 # คอลัมน์ตารางกล้อง
 COL_NAME, COL_CH, COL_MAIN, COL_SUB, COL_DETECT = range(5)
@@ -58,7 +61,7 @@ def _secret(text: str) -> QWidget:
     w = QWidget()
     le = QLineEdit(text)
     le.setEchoMode(QLineEdit.Password)
-    show = QCheckBox('แสดง')
+    show = QCheckBox(tr('แสดง'))
     show.toggled.connect(lambda on: le.setEchoMode(QLineEdit.Normal if on else QLineEdit.Password))
     lay = QHBoxLayout(w)
     lay.setContentsMargins(0, 0, 0, 0)
@@ -108,7 +111,7 @@ def _checks(names: list[str], checked: list[str], cols: int = 4) -> tuple[QWidge
     g.setContentsMargins(0, 0, 0, 0)
     boxes = {}
     for i, n in enumerate(names):
-        cb = QCheckBox(label_th(n) if label_th(n) == n else f'{label_th(n)} ({n})')
+        cb = QCheckBox(kind_label(n) if kind_label(n).lower() == n else f'{kind_label(n)} ({n})')
         cb.setChecked(n in checked)
         g.addWidget(cb, i // cols, i % cols)
         boxes[n] = cb
@@ -120,7 +123,7 @@ class SettingsDialog(QDialog):
 
     def __init__(self, parent, cfg: dict, first_run: bool = False):
         super().__init__(parent)
-        self.setWindowTitle('ตั้งค่า — กล้องวงจรปิด')
+        self.setWindowTitle(tr('ตั้งค่า — กล้องวงจรปิด'))
         self.dl_progress.connect(self._dl_progress, Qt.QueuedConnection)
         self.dl_cancel = False
         self.resize(820, 600)
@@ -133,10 +136,10 @@ class SettingsDialog(QDialog):
         tabs = QTabWidget()
         for page, name, symbol in (
             (self._tab_nvr(), 'NVR', 'layers'),
-            (self._tab_cameras(), 'กล้อง', 'layout-grid'),
-            (self._tab_detect(), 'ตรวจจับ', 'crosshair'),
-            (self._tab_notify(), 'แจ้งเตือน', 'bell'),
-            (self._tab_live(), 'ภาพสด', 'monitor'),
+            (self._tab_cameras(), tr('กล้อง'), 'layout-grid'),
+            (self._tab_detect(), tr('ตรวจจับ'), 'crosshair'),
+            (self._tab_notify(), tr('แจ้งเตือน'), 'bell'),
+            (self._tab_live(), tr('ภาพสด'), 'monitor'),
         ):
             scroll = QScrollArea()
             scroll.setFrameShape(QScrollArea.NoFrame)
@@ -146,23 +149,35 @@ class SettingsDialog(QDialog):
 
         bb = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
         save = bb.button(QDialogButtonBox.Save)
-        save.setText('บันทึก')
+        save.setText(tr('บันทึก'))
         save.setIcon(icon('save'))
         save.setObjectName('primary')
         cancel = bb.button(QDialogButtonBox.Cancel)
-        cancel.setText('ยกเลิก')
+        cancel.setText(tr('ยกเลิก'))
         cancel.setIcon(icon('x'))
         bb.accepted.connect(self._save)
         bb.rejected.connect(self.reject)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(16, 12, 16, 12)
-        lay.addWidget(heading('ตั้งค่ากล้องวงจรปิด'))
+        # ชื่อภาษาเขียนด้วยภาษานั้นเอง และอยู่นอกแท็บ: คนที่อ่านภาษาปัจจุบันไม่ออกต้องหาเจอ
+        self.lang = _combo([(tr('อัตโนมัติ (ตามระบบ)'), 'auto'), (THAI, 'th'), ('English', 'en')],
+                           cfg.get('language', 'auto'))
+        head = QHBoxLayout()
+        head.addWidget(heading(tr('ตั้งค่ากล้องวงจรปิด')))
+        head.addStretch(1)
+        globe = QLabel()
+        globe.setPixmap(icon('globe').pixmap(18, 18))
+        globe.setToolTip('Language')
+        head.addWidget(globe)
+        head.addWidget(self.lang)
+        lay.addLayout(head)
         if first_run:
-            hint = QLabel('ยังไม่ได้ตั้งค่า NVR — กรอกที่อยู่และรหัสผ่าน แล้วกด "ทดสอบการเชื่อมต่อ"')
+            hint = QLabel(tr('ยังไม่ได้ตั้งค่า NVR — กรอกที่อยู่และรหัสผ่าน แล้วกด "ทดสอบการเชื่อมต่อ"'))
             hint.setStyleSheet('color:#e6b84d; font-weight:bold')
             lay.addWidget(hint)
         lay.addWidget(tabs, 1)
-        path = QLabel(f'CCTV Desktop {__version__} · เก็บที่ {C.CONFIG_FILE} · บันทึกแล้ว engine จะเริ่มใหม่เองภายใน 1 วินาที')
+        path = QLabel(tr('CCTV Desktop {version} · เก็บที่ {config_file} · บันทึกแล้ว engine จะเริ่มใหม่เองภายใน 1 วินาที',
+                         version=__version__, config_file=C.CONFIG_FILE))
         path.setWordWrap(True)
         path.setObjectName('muted')
         row = QHBoxLayout()
@@ -177,21 +192,21 @@ class SettingsDialog(QDialog):
         w = QWidget()
         f = QFormLayout(w)
         self.host = QLineEdit(n.get('host') or '')
-        self.host.setPlaceholderText('เช่น 192.168.1.142')
+        self.host.setPlaceholderText(tr('เช่น 192.168.1.142'))
         self.user = QLineEdit(n.get('username') or '')
         self.pw = _secret(n.get('password') or '')
-        self.https = _combo([('อัตโนมัติ (ตามที่ NVR redirect)', 'auto'), ('HTTPS', True), ('HTTP', False)],
+        self.https = _combo([(tr('อัตโนมัติ (ตามที่ NVR redirect)'), 'auto'), ('HTTPS', True), ('HTTP', False)],
                             n.get('https', 'auto'))
         self.rtsp_port = _spin(1, 65535, n.get('rtsp_port', 554))
-        f.addRow('ที่อยู่ NVR', self.host)
-        f.addRow('ชื่อผู้ใช้', self.user)
-        f.addRow('รหัสผ่าน', self.pw)
-        f.addRow('โปรโตคอลเว็บ', self.https)
-        f.addRow('พอร์ต RTSP', self.rtsp_port)
-        test = QPushButton('ทดสอบการเชื่อมต่อ')
+        f.addRow(tr('ที่อยู่ NVR'), self.host)
+        f.addRow(tr('ชื่อผู้ใช้'), self.user)
+        f.addRow(tr('รหัสผ่าน'), self.pw)
+        f.addRow(tr('โปรโตคอลเว็บ'), self.https)
+        f.addRow(tr('พอร์ต RTSP'), self.rtsp_port)
+        test = QPushButton(tr('ทดสอบการเชื่อมต่อ'))
         test.clicked.connect(self._test_nvr)
-        web = QPushButton(icon('globe'), 'เปิดเว็บ NVR')
-        web.setToolTip('เปิดหน้าเว็บของ NVR ในเบราว์เซอร์ (ตั้งค่า NVR, ดูภาพบันทึก, อัปเดตเฟิร์มแวร์)')
+        web = QPushButton(icon('globe'), tr('เปิดเว็บ NVR'))
+        web.setToolTip(tr('เปิดหน้าเว็บของ NVR ในเบราว์เซอร์ (ตั้งค่า NVR, ดูภาพบันทึก, อัปเดตเฟิร์มแวร์)'))
         web.clicked.connect(lambda: open_nvr_web(self, self._form_cfg()))
         btns = QHBoxLayout()
         btns.addWidget(test)
@@ -201,7 +216,7 @@ class SettingsDialog(QDialog):
         self.nvr_status = QLabel('')
         self.nvr_status.setWordWrap(True)
         f.addRow('', self.nvr_status)
-        note = QLabel('ทุกคำขอไปยัง NVR จะลง log เข้า/ออกระบบของ NVR 1 คู่ — กดทดสอบเท่าที่จำเป็น')
+        note = QLabel(tr('ทุกคำขอไปยัง NVR จะลง log เข้า/ออกระบบของ NVR 1 คู่ — กดทดสอบเท่าที่จำเป็น'))
         note.setObjectName('muted')
         f.addRow('', note)
         return w
@@ -219,9 +234,9 @@ class SettingsDialog(QDialog):
     def _test_nvr(self):
         cfg = self._form_cfg()
         if not cfg['nvr']['host']:
-            self._nvr_msg('กรอกที่อยู่ NVR ก่อน (แท็บ NVR)', False)
+            self._nvr_msg(tr('กรอกที่อยู่ NVR ก่อน (แท็บ NVR)'), False)
             return
-        self._nvr_msg('กำลังติดต่อ NVR…', None)
+        self._nvr_msg(tr('กำลังติดต่อ NVR…'), None)
 
         def work():
             from .nvr import Nvr
@@ -229,11 +244,11 @@ class SettingsDialog(QDialog):
 
         def done(res, err):
             if err:
-                self._nvr_msg(f'เชื่อมต่อไม่ได้: {err}', False)
+                self._nvr_msg(tr('เชื่อมต่อไม่ได้: {err}', err=err), False)
                 return
             chans, titles = res
-            names = ', '.join(titles.get(c) or f'ช่อง {c}' for c in chans) or '-'
-            self._nvr_msg(f'เชื่อมต่อได้ · พบกล้อง {len(chans)} ตัว: {names}', True)
+            names = ', '.join(titles.get(c) or tr('ช่อง {c}', c=c) for c in chans) or '-'
+            self._nvr_msg(tr('เชื่อมต่อได้ · พบกล้อง {v} ตัว: {names}', v=len(chans), names=names), True)
             C.write_channels_cache(chans, titles)
             self.cache = C.read_channels_cache()
             self.refreshed_host = cfg['nvr']['host']
@@ -252,8 +267,8 @@ class SettingsDialog(QDialog):
     def _tab_cameras(self) -> QWidget:
         w = QWidget()
         lay = QVBoxLayout(w)
-        self.auto_radio = QRadioButton('ใช้ทุกช่องที่เปิดใช้ใน NVR (อัตโนมัติ)')
-        self.custom_radio = QRadioButton('กำหนดเอง (เลือกช่อง NVR หรือใส่ RTSP ของกล้องที่ต่อตรง)')
+        self.auto_radio = QRadioButton(tr('ใช้ทุกช่องที่เปิดใช้ใน NVR (อัตโนมัติ)'))
+        self.custom_radio = QRadioButton(tr('กำหนดเอง (เลือกช่อง NVR หรือใส่ RTSP ของกล้องที่ต่อตรง)'))
         grp = QButtonGroup(w)
         grp.addButton(self.auto_radio)
         grp.addButton(self.custom_radio)
@@ -261,7 +276,7 @@ class SettingsDialog(QDialog):
         lay.addWidget(self.custom_radio)
 
         self.table = QTableWidget(0, 5)
-        self.table.setHorizontalHeaderLabels(['ชื่อ', 'ช่อง NVR', 'RTSP หลัก (ต่อตรง)', 'RTSP ย่อย', 'ตรวจจับ'])
+        self.table.setHorizontalHeaderLabels([tr('ชื่อ'), tr('ช่อง NVR'), tr('RTSP หลัก (ต่อตรง)'), tr('RTSP ย่อย'), tr('ตรวจจับ')])
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SingleSelection)
         h = self.table.horizontalHeader()
@@ -273,12 +288,12 @@ class SettingsDialog(QDialog):
         lay.addWidget(self.table, 1)
 
         btns = QHBoxLayout()
-        self.find_btn = QPushButton('ค้นหากล้องจาก NVR')
+        self.find_btn = QPushButton(tr('ค้นหากล้องจาก NVR'))
         self.find_btn.clicked.connect(self._test_nvr)
-        self.add_btn = QPushButton('เพิ่ม')
+        self.add_btn = QPushButton(tr('เพิ่ม'))
         self.add_btn.clicked.connect(lambda: self._add_row({'name': '', 'channel': None, 'main': '', 'sub': '',
                                                              'detect': True, 'settings': {}}))
-        self.del_btn = QPushButton('ลบ')
+        self.del_btn = QPushButton(tr('ลบ'))
         self.del_btn.clicked.connect(lambda: self.table.removeRow(self.table.currentRow()))
         self.up_btn = QPushButton('▲')
         self.up_btn.clicked.connect(lambda: self._move(-1))
@@ -289,8 +304,8 @@ class SettingsDialog(QDialog):
         self.cam_status_lbl = QLabel('')
         btns.addWidget(self.cam_status_lbl, 1)
         lay.addLayout(btns)
-        note = QLabel('ปล่อยชื่อว่าง = ใช้ชื่อจาก NVR · พื้นที่ไม่ตรวจจับตั้งได้โดยคลิกขวาที่ภาพกล้องในหน้าต่างหลัก\n'
-                      'กล้องที่ต่อตรงใส่ช่อง NVR เป็น 0 แล้วกรอก RTSP เช่น rtsp://user:pass@192.168.1.50/stream1')
+        note = QLabel(tr('ปล่อยชื่อว่าง = ใช้ชื่อจาก NVR · พื้นที่ไม่ตรวจจับตั้งได้โดยคลิกขวาที่ภาพกล้องในหน้าต่างหลัก\n'
+                      'กล้องที่ต่อตรงใส่ช่อง NVR เป็น 0 แล้วกรอก RTSP เช่น rtsp://user:pass@192.168.1.50/stream1'))
         note.setObjectName('muted')
         lay.addWidget(note)
 
@@ -388,7 +403,7 @@ class SettingsDialog(QDialog):
         self.table.cellWidget(i, COL_CH).setEnabled(not auto)
         item = self.table.item(i, COL_NAME)
         title = item.data(Qt.UserRole + 1)
-        item.setToolTip(f'ชื่อใน NVR: {title}' if title else '')
+        item.setToolTip(tr('ชื่อใน NVR: {title}', title=title) if title else '')
 
     def _move(self, d: int):
         i = self.table.currentRow()
@@ -406,14 +421,14 @@ class SettingsDialog(QDialog):
         d = self.cfg['detection']
         w = QWidget()
         f = QFormLayout(w)
-        self.ai_on = QCheckBox('ใช้ AI ตรวจจับคน/วัตถุ (ปิด = ตรวจเฉพาะความเคลื่อนไหว)')
+        self.ai_on = QCheckBox(tr('ใช้ AI ตรวจจับคน/วัตถุ (ปิด = ตรวจเฉพาะความเคลื่อนไหว)'))
         self.ai_on.setChecked(bool(d.get('enabled', True)))
         f.addRow(self.ai_on)
         self.model = QComboBox()
         for name, label in MODELS:
-            self.model.addItem(label, name)
+            self.model.addItem(tr(label), name)
         self.model.setCurrentIndex(max(0, self.model.findData(d.get('model'))))
-        self.dl_btn = QPushButton('ดาวน์โหลด')
+        self.dl_btn = QPushButton(tr('ดาวน์โหลด'))
         self.dl_btn.clicked.connect(self._download_model)
         self.model_status = QLabel('')
         self.model.currentIndexChanged.connect(self._model_ui)
@@ -421,41 +436,41 @@ class SettingsDialog(QDialog):
         row.addWidget(self.model, 1)
         row.addWidget(self.model_status)
         row.addWidget(self.dl_btn)
-        f.addRow('โมเดล', row)
+        f.addRow(tr('โมเดล'), row)
         self._model_ui()
-        self.threads = _spin(1, max(1, os.cpu_count() or 4), d.get('threads', 6), ' เธรด')
-        f.addRow('จำนวนเธรด AI', self.threads)
+        self.threads = _spin(1, max(1, os.cpu_count() or 4), d.get('threads', 6), tr(' เธรด'))
+        f.addRow(tr('จำนวนเธรด AI'), self.threads)
         extra = [c for c in d.get('classes') or [] if c not in CLASSES]
         box, self.class_boxes = _checks(CLASSES, d.get('classes') or [])
-        f.addRow('ตรวจจับ', box)
+        f.addRow(tr('ตรวจจับ'), box)
         self.class_extra = QLineEdit(', '.join(extra))
-        self.class_extra.setPlaceholderText('ชื่อคลาส COCO อื่น ๆ คั่นด้วย , เช่น horse, umbrella')
-        f.addRow('คลาสอื่น', self.class_extra)
+        self.class_extra.setPlaceholderText(tr('ชื่อคลาส COCO อื่น ๆ คั่นด้วย , เช่น horse, umbrella'))
+        f.addRow(tr('คลาสอื่น'), self.class_extra)
         self.score = _dspin(0.2, 0.95, d.get('score', 0.55), 0.05)
-        self.score.setToolTip('ความมั่นใจขั้นต่ำ: สูง = แจ้งผิดน้อยลงแต่อาจพลาด')
-        f.addRow('ความมั่นใจขั้นต่ำ', self.score)
-        self.det_mode = _combo([('เฉพาะตอนมีความเคลื่อนไหว (ประหยัด)', 'motion'), ('ตลอดเวลา', 'always')],
+        self.score.setToolTip(tr('ความมั่นใจขั้นต่ำ: สูง = แจ้งผิดน้อยลงแต่อาจพลาด'))
+        f.addRow(tr('ความมั่นใจขั้นต่ำ'), self.score)
+        self.det_mode = _combo([(tr('เฉพาะตอนมีความเคลื่อนไหว (ประหยัด)'), 'motion'), (tr('ตลอดเวลา'), 'always')],
                                d.get('mode', 'motion'))
-        f.addRow('ให้ AI ตรวจ', self.det_mode)
-        self.fps = _dspin(0.5, 15, d.get('detect_fps', 4), 0.5, 1, ' ภาพ/วินาที/กล้อง')
-        f.addRow('ความถี่ตรวจ', self.fps)
-        self.confirm = _spin(1, 3, d.get('confirm', 2), ' ใน 3 ภาพล่าสุด')
-        self.confirm.setToolTip('ต้องเจอกี่ครั้งจึงนับเป็นเหตุการณ์ (กันแจ้งผิด)')
-        f.addRow('ยืนยันเมื่อเจอ', self.confirm)
+        f.addRow(tr('ให้ AI ตรวจ'), self.det_mode)
+        self.fps = _dspin(0.5, 15, d.get('detect_fps', 4), 0.5, 1, tr(' ภาพ/วินาที/กล้อง'))
+        f.addRow(tr('ความถี่ตรวจ'), self.fps)
+        self.confirm = _spin(1, 3, d.get('confirm', 2), tr(' ใน 3 ภาพล่าสุด'))
+        self.confirm.setToolTip(tr('ต้องเจอกี่ครั้งจึงนับเป็นเหตุการณ์ (กันแจ้งผิด)'))
+        f.addRow(tr('ยืนยันเมื่อเจอ'), self.confirm)
         self.m_thr = _spin(5, 100, d.get('motion_threshold', 22))
-        self.m_thr.setToolTip('ความต่างของพิกเซล (0–255) ที่นับว่าเปลี่ยน · สูง = ไวน้อยลง')
-        f.addRow('ความไวความเคลื่อนไหว', self.m_thr)
-        self.m_area = _dspin(0.05, 20, float(d.get('motion_min_area', 0.004)) * 100, 0.1, 2, ' % ของภาพ')
-        f.addRow('พื้นที่เปลี่ยนขั้นต่ำ', self.m_area)
-        self.rec_motion = QCheckBox('เก็บเหตุการณ์ "ความเคลื่อนไหว" ด้วย (ไม่แจ้งเตือน)')
+        self.m_thr.setToolTip(tr('ความต่างของพิกเซล (0–255) ที่นับว่าเปลี่ยน · สูง = ไวน้อยลง'))
+        f.addRow(tr('ความไวความเคลื่อนไหว'), self.m_thr)
+        self.m_area = _dspin(0.05, 20, float(d.get('motion_min_area', 0.004)) * 100, 0.1, 2, tr(' % ของภาพ'))
+        f.addRow(tr('พื้นที่เปลี่ยนขั้นต่ำ'), self.m_area)
+        self.rec_motion = QCheckBox(tr('เก็บเหตุการณ์ "ความเคลื่อนไหว" ด้วย (ไม่แจ้งเตือน)'))
         self.rec_motion.setChecked(bool(d.get('record_motion', True)))
         f.addRow(self.rec_motion)
-        self.gap = _spin(2, 300, d.get('event_gap', 10), ' วินาที')
-        self.gap.setToolTip('ไม่เจอนานเกินเท่านี้จึงปิดเหตุการณ์')
-        f.addRow('ปิดเหตุการณ์หลังไม่เจอ', self.gap)
-        self.retention = _spin(1, 3650, self.cfg.get('retention_days', 30), ' วัน')
-        f.addRow('เก็บเหตุการณ์และภาพนิ่ง', self.retention)
-        note = QLabel('เปิด/ปิดการตรวจจับทั้งหมดเลือกได้จากกล่อง "ตรวจจับ" บนแถบเครื่องมือ')
+        self.gap = _spin(2, 300, d.get('event_gap', 10), tr(' วินาที'))
+        self.gap.setToolTip(tr('ไม่เจอนานเกินเท่านี้จึงปิดเหตุการณ์'))
+        f.addRow(tr('ปิดเหตุการณ์หลังไม่เจอ'), self.gap)
+        self.retention = _spin(1, 3650, self.cfg.get('retention_days', 30), tr(' วัน'))
+        f.addRow(tr('เก็บเหตุการณ์และภาพนิ่ง'), self.retention)
+        note = QLabel(tr('เปิด/ปิดการตรวจจับทั้งหมดเลือกได้จากกล่อง "ตรวจจับ" บนแถบเครื่องมือ'))
         note.setObjectName('muted')
         f.addRow(note)
         return w
@@ -463,7 +478,7 @@ class SettingsDialog(QDialog):
     def _model_ui(self):
         name = self.model.currentData()
         have = models.exists(name)
-        self.model_status.setText('✔ พร้อมใช้' if have else f'ยังไม่มี ({models.SIZES_MB[name]} MB)')
+        self.model_status.setText(tr('✔ พร้อมใช้') if have else tr('ยังไม่มี ({v} MB)', v=models.SIZES_MB[name]))
         self.model_status.setStyleSheet('color:#7fd38a' if have else 'color:#e6b84d')
         self.dl_btn.setVisible(not have)
 
@@ -471,8 +486,8 @@ class SettingsDialog(QDialog):
         from PySide6.QtWidgets import QProgressDialog
         name = self.model.currentData()
         self.dl_cancel = False
-        self.pd = QProgressDialog(f'กำลังดาวน์โหลด {name}…', 'ยกเลิก', 0, 100, self)
-        self.pd.setWindowTitle('ดาวน์โหลดโมเดล')
+        self.pd = QProgressDialog(tr('กำลังดาวน์โหลด {name}…', name=name), tr('ยกเลิก'), 0, 100, self)
+        self.pd.setWindowTitle(tr('ดาวน์โหลดโมเดล'))
         self.pd.setWindowModality(Qt.WindowModal)
         self.pd.setMinimumDuration(0)
         self.pd.canceled.connect(lambda: setattr(self, 'dl_cancel', True))
@@ -481,7 +496,7 @@ class SettingsDialog(QDialog):
         def done(_, err):
             self.pd.reset()
             if err and not isinstance(err, InterruptedError):
-                QMessageBox.warning(self, 'ดาวน์โหลดไม่สำเร็จ', str(err))
+                QMessageBox.warning(self, tr('ดาวน์โหลดไม่สำเร็จ'), str(err))
             self._model_ui()
         self.bg.run(lambda: models.download(name, lambda a, b: self.dl_progress.emit(a, b),
                                             lambda: self.dl_cancel), done)
@@ -489,7 +504,7 @@ class SettingsDialog(QDialog):
     def _dl_progress(self, done: int, total: int):
         if getattr(self, 'pd', None) and total:
             self.pd.setValue(int(done * 100 / total))
-            self.pd.setLabelText(f'กำลังดาวน์โหลด {done / 1e6:.1f} / {total / 1e6:.1f} MB')
+            self.pd.setLabelText(tr('กำลังดาวน์โหลด {v:.1f} / {v2:.1f} MB', v=done / 1e6, v2=total / 1e6))
 
     def _classes(self) -> tuple[list[str], list[str]]:
         cls = [n for n, cb in self.class_boxes.items() if cb.isChecked()]
@@ -511,34 +526,34 @@ class SettingsDialog(QDialog):
         n = self.cfg['notify']
         w = QWidget()
         f = QFormLayout(w)
-        self.n_desktop = QCheckBox('แสดงการแจ้งเตือนบนเดสก์ท็อป')
+        self.n_desktop = QCheckBox(tr('แสดงการแจ้งเตือนบนเดสก์ท็อป'))
         self.n_desktop.setChecked(bool(n.get('desktop', True)))
         f.addRow(self.n_desktop)
         kinds = CLASSES + ['motion']
         self.kinds_extra = [k for k in n.get('kinds') or [] if k not in kinds]   # คงค่าที่ไม่มีช่องให้ติ๊ก
         box, self.kind_boxes = _checks(kinds, n.get('kinds') or [])
-        f.addRow('แจ้งเมื่อเจอ', box)
-        self.cooldown = _spin(0, 3600, n.get('cooldown', 60), ' วินาที')
-        self.cooldown.setToolTip('กล้องเดิมแจ้งซ้ำได้หลังจากนี้')
-        f.addRow('เว้นระยะแจ้งซ้ำ', self.cooldown)
-        self.cam_status = QCheckBox('แจ้งเมื่อกล้องหลุด และเมื่อกลับมา')
+        f.addRow(tr('แจ้งเมื่อเจอ'), box)
+        self.cooldown = _spin(0, 3600, n.get('cooldown', 60), tr(' วินาที'))
+        self.cooldown.setToolTip(tr('กล้องเดิมแจ้งซ้ำได้หลังจากนี้'))
+        f.addRow(tr('เว้นระยะแจ้งซ้ำ'), self.cooldown)
+        self.cam_status = QCheckBox(tr('แจ้งเมื่อกล้องหลุด และเมื่อกลับมา'))
         self.cam_status.setChecked(bool(n.get('camera_status', True)))
         f.addRow(self.cam_status)
-        self.offline = _spin(10, 3600, n.get('offline_alert', 45), ' วินาที')
-        f.addRow('ถือว่าหลุดเมื่อขาดเกิน', self.offline)
-        f.addRow(QLabel('<b>Telegram</b> (ส่งภาพเหตุการณ์ไปที่แชต)'))
+        self.offline = _spin(10, 3600, n.get('offline_alert', 45), tr(' วินาที'))
+        f.addRow(tr('ถือว่าหลุดเมื่อขาดเกิน'), self.offline)
+        f.addRow(QLabel(tr('<b>Telegram</b> (ส่งภาพเหตุการณ์ไปที่แชต)')))
         self.tg_token = _secret(n.get('telegram_bot_token') or '')
-        self.tg_token.edit.setPlaceholderText('จาก @BotFather เช่น 123456:ABC-…')
+        self.tg_token.edit.setPlaceholderText(tr('จาก @BotFather เช่น 123456:ABC-…'))
         f.addRow('Bot token', self.tg_token)
         self.tg_chat = QLineEdit(str(n.get('telegram_chat_id') or ''))
-        get_id = QPushButton('ดึง Chat ID')
-        get_id.setToolTip('ส่งข้อความอะไรก็ได้หาบอทก่อน แล้วกดปุ่มนี้')
+        get_id = QPushButton(tr('ดึง Chat ID'))
+        get_id.setToolTip(tr('ส่งข้อความอะไรก็ได้หาบอทก่อน แล้วกดปุ่มนี้'))
         get_id.clicked.connect(self._tg_chat_id)
         row = QHBoxLayout()
         row.addWidget(self.tg_chat, 1)
         row.addWidget(get_id)
         f.addRow('Chat ID', row)
-        test = QPushButton('ส่งข้อความทดสอบ')
+        test = QPushButton(tr('ส่งข้อความทดสอบ'))
         test.clicked.connect(self._tg_test)
         self.tg_status = QLabel('')
         self.tg_status.setWordWrap(True)
@@ -552,7 +567,7 @@ class SettingsDialog(QDialog):
         import requests
         token = self.tg_token.edit.text().strip()
         if not token:
-            raise ValueError('กรอก Bot token ก่อน')
+            raise ValueError(tr('กรอก Bot token ก่อน'))
         r = requests.post(f'https://api.telegram.org/bot{token}/{method}', data=data or {}, timeout=15)
         js = r.json()
         if not js.get('ok'):
@@ -564,7 +579,7 @@ class SettingsDialog(QDialog):
         self.tg_status.setText(text)
 
     def _tg_chat_id(self):
-        self._tg_status('กำลังอ่านข้อความล่าสุดของบอท…', None)
+        self._tg_status(tr('กำลังอ่านข้อความล่าสุดของบอท…'), None)
 
         def work():
             for u in reversed(self._tg('getUpdates')):
@@ -572,7 +587,7 @@ class SettingsDialog(QDialog):
                 chat = m.get('chat')
                 if chat:
                     return chat
-            raise ValueError('ยังไม่มีข้อความ — ส่งข้อความหาบอท (หรือเพิ่มบอทเข้ากลุ่ม) ก่อน แล้วกดอีกครั้ง')
+            raise ValueError(tr('ยังไม่มีข้อความ — ส่งข้อความหาบอท (หรือเพิ่มบอทเข้ากลุ่ม) ก่อน แล้วกดอีกครั้ง'))
 
         def done(chat, err):
             if err:
@@ -580,17 +595,17 @@ class SettingsDialog(QDialog):
                 return
             self.tg_chat.setText(str(chat['id']))
             who = chat.get('title') or ' '.join(x for x in (chat.get('first_name'), chat.get('last_name')) if x)
-            self._tg_status(f'ได้ Chat ID ของ {who or chat["id"]} แล้ว', True)
+            self._tg_status(tr('ได้ Chat ID ของ {v} แล้ว', v=who or chat["id"]), True)
         self.bg.run(work, done)
 
     def _tg_test(self):
         chat = self.tg_chat.text().strip()
         if not chat:
-            self._tg_status('กรอก Chat ID ก่อน (หรือกด "ดึง Chat ID")', False)
+            self._tg_status(tr('กรอก Chat ID ก่อน (หรือกด "ดึง Chat ID")'), False)
             return
-        self._tg_status('กำลังส่ง…', None)
-        self.bg.run(lambda: self._tg('sendMessage', {'chat_id': chat, 'text': 'ทดสอบจากกล้องวงจรปิด ✅'}),
-                    lambda _, err: self._tg_status(f'ส่งไม่ได้: {err}' if err else 'ส่งแล้ว ตรวจดูใน Telegram',
+        self._tg_status(tr('กำลังส่ง…'), None)
+        self.bg.run(lambda: self._tg('sendMessage', {'chat_id': chat, 'text': tr('ทดสอบจากกล้องวงจรปิด ✅')}),
+                    lambda _, err: self._tg_status(tr('ส่งไม่ได้: {err}', err=err) if err else tr('ส่งแล้ว ตรวจดูใน Telegram'),
                                                    not err))
 
     # ------------------------------------------------------------ ภาพสด
@@ -599,26 +614,26 @@ class SettingsDialog(QDialog):
         lv = self.cfg['live']
         w = QWidget()
         f = QFormLayout(w)
-        self.grid_q = _combo(QUALITIES, lv.get('grid_quality', 'sd'))
-        f.addRow('คุณภาพเมื่อแสดงหลายกล้อง', self.grid_q)
-        self.single_q = _combo(QUALITIES, lv.get('single_quality', 'hd'))
-        f.addRow('คุณภาพเมื่อดูกล้องเดียว', self.single_q)
+        self.grid_q = _combo([(tr(t), q) for t, q in QUALITIES], lv.get('grid_quality', 'sd'))
+        f.addRow(tr('คุณภาพเมื่อแสดงหลายกล้อง'), self.grid_q)
+        self.single_q = _combo([(tr(t), q) for t, q in QUALITIES], lv.get('single_quality', 'hd'))
+        f.addRow(tr('คุณภาพเมื่อดูกล้องเดียว'), self.single_q)
         self.hwdec = _combo([(h, h) for h in HWDEC], lv.get('hwdec', HWDEC[0]), editable=True)
-        self.hwdec.setToolTip('vaapi,auto-safe = ถอดรหัสด้วย GPU · no = ใช้ CPU (ถ้าภาพเพี้ยนหรือดำ)')
-        f.addRow('ถอดรหัสวิดีโอ (hwdec)', self.hwdec)
-        self.low_lat = QCheckBox('หน่วงต่ำ (ภาพสดทันใจ แต่อาจกระตุกเมื่อเครือข่ายไม่นิ่ง)')
+        self.hwdec.setToolTip(tr('vaapi,auto-safe = ถอดรหัสด้วย GPU · no = ใช้ CPU (ถ้าภาพเพี้ยนหรือดำ)'))
+        f.addRow(tr('ถอดรหัสวิดีโอ (hwdec)'), self.hwdec)
+        self.low_lat = QCheckBox(tr('หน่วงต่ำ (ภาพสดทันใจ แต่อาจกระตุกเมื่อเครือข่ายไม่นิ่ง)'))
         self.low_lat.setChecked(bool(lv.get('low_latency', True)))
         f.addRow(self.low_lat)
-        self.show_boxes = QCheckBox('แสดงกรอบตรวจจับบนภาพสด')
+        self.show_boxes = QCheckBox(tr('แสดงกรอบตรวจจับบนภาพสด'))
         self.show_boxes.setChecked(bool(lv.get('show_boxes', True)))
         f.addRow(self.show_boxes)
-        self.show_zones = QCheckBox('แสดงพื้นที่ไม่ตรวจจับบนภาพสดตลอดเวลา')
+        self.show_zones = QCheckBox(tr('แสดงพื้นที่ไม่ตรวจจับบนภาพสดตลอดเวลา'))
         self.show_zones.setChecked(bool(lv.get('show_zones', False)))
         f.addRow(self.show_zones)
-        self.pop_top = QCheckBox('หน้าต่างแยกของกล้องอยู่บนสุดเป็นค่าเริ่มต้น')
+        self.pop_top = QCheckBox(tr('หน้าต่างแยกของกล้องอยู่บนสุดเป็นค่าเริ่มต้น'))
         self.pop_top.setChecked(bool(lv.get('popout_on_top', True)))
         f.addRow(self.pop_top)
-        self.to_tray = QCheckBox('ปิดหน้าต่างหลักแล้วย่อลง tray (เปิดกลับได้ทันที · ออกจากโปรแกรมที่เมนูไอคอน หรือ Ctrl+Q)')
+        self.to_tray = QCheckBox(tr('ปิดหน้าต่างหลักแล้วย่อลง tray (เปิดกลับได้ทันที · ออกจากโปรแกรมที่เมนูไอคอน หรือ Ctrl+Q)'))
         self.to_tray.setChecked(bool(lv.get('close_to_tray', True)))
         f.addRow(self.to_tray)
         return w
@@ -650,7 +665,7 @@ class SettingsDialog(QDialog):
             cams = []
             for i, r in enumerate(rows, 1):
                 if not r['channel'] and not r['main']:
-                    QMessageBox.warning(self, 'ข้อมูลกล้องไม่ครบ', f'แถวที่ {i}: เลือกช่อง NVR หรือกรอก RTSP หลัก')
+                    QMessageBox.warning(self, tr('ข้อมูลกล้องไม่ครบ'), tr('แถวที่ {i}: เลือกช่อง NVR หรือกรอก RTSP หลัก', i=i))
                     return None
                 c: dict = {'name': r['name']} if r['name'] else {}
                 if r['channel']:
@@ -663,7 +678,7 @@ class SettingsDialog(QDialog):
                 if r['settings'] or not r['detect']:
                     st[str(i)] = {**r['settings'], 'detect': r['detect']}
             if not cams:
-                QMessageBox.warning(self, 'ไม่มีกล้อง', 'เพิ่มกล้องอย่างน้อย 1 ตัว หรือเลือกโหมดอัตโนมัติ')
+                QMessageBox.warning(self, tr('ไม่มีกล้อง'), tr('เพิ่มกล้องอย่างน้อย 1 ตัว หรือเลือกโหมดอัตโนมัติ'))
                 return None
             cfg['cameras'] = cams
             names = dict(cfg.get('channel_names') or {})
@@ -672,10 +687,10 @@ class SettingsDialog(QDialog):
 
         classes, bad = self._classes()
         if bad:
-            QMessageBox.warning(self, 'ชื่อคลาสไม่ถูกต้อง', 'ไม่รู้จัก: ' + ', '.join(bad) + '\nใช้ชื่อคลาส COCO ภาษาอังกฤษ')
+            QMessageBox.warning(self, tr('ชื่อคลาสไม่ถูกต้อง'), tr('ไม่รู้จัก: ') + ', '.join(bad) + tr('\nใช้ชื่อคลาส COCO ภาษาอังกฤษ'))
             return None
         if not classes:
-            QMessageBox.warning(self, 'ยังไม่ได้เลือก', 'เลือกสิ่งที่ต้องการตรวจจับอย่างน้อย 1 อย่าง')
+            QMessageBox.warning(self, tr('ยังไม่ได้เลือก'), tr('เลือกสิ่งที่ต้องการตรวจจับอย่างน้อย 1 อย่าง'))
             return None
         cfg['detection'].update({
             'enabled': self.ai_on.isChecked(), 'model': self.model.currentData(), 'threads': self.threads.value(),
@@ -684,6 +699,7 @@ class SettingsDialog(QDialog):
             'motion_min_area': round(self.m_area.value() / 100, 5), 'record_motion': self.rec_motion.isChecked(),
             'event_gap': self.gap.value()})
         cfg['retention_days'] = self.retention.value()
+        cfg['language'] = self.lang.currentData()
 
         cfg['notify'].update({
             'desktop': self.n_desktop.isChecked(),
@@ -704,12 +720,13 @@ class SettingsDialog(QDialog):
         if cfg is None:
             return
         if not cfg['nvr']['host'] and not cfg['cameras']:
-            if QMessageBox.question(self, 'ยังไม่ได้ใส่ที่อยู่ NVR', 'บันทึกโดยยังไม่มีที่อยู่ NVR ใช่ไหม?') != \
+            if QMessageBox.question(self, tr('ยังไม่ได้ใส่ที่อยู่ NVR'), tr('บันทึกโดยยังไม่มีที่อยู่ NVR ใช่ไหม?')) != \
                     QMessageBox.Yes:
                 return
         if cfg['detection']['enabled'] and not models.exists(cfg['detection']['model']):
-            QMessageBox.information(self, 'ยังไม่มีโมเดล', f"ยังไม่ได้ดาวน์โหลด {cfg['detection']['model']}\n"
-                                    'engine จะดาวน์โหลดเองเมื่อเริ่มตรวจจับ (หรือกด "ดาวน์โหลด" ในแท็บตรวจจับ)')
+            QMessageBox.information(self, tr('ยังไม่มีโมเดล'), tr(
+                'ยังไม่ได้ดาวน์โหลด {model}\n'
+                'engine จะดาวน์โหลดเองเมื่อเริ่มตรวจจับ (หรือกด "ดาวน์โหลด" ในแท็บตรวจจับ)', model=cfg['detection']['model']))
         # NVR เปลี่ยนเครื่องแต่ยังไม่ได้ค้นหากล้องใหม่ → ทิ้งแคชช่องเดิม ให้ค้นใหม่ตอนเปิด
         if cfg['nvr']['host'] != self.orig['nvr'].get('host') and self.refreshed_host != cfg['nvr']['host']:
             C.clear_channels_cache()
@@ -721,14 +738,14 @@ class SettingsDialog(QDialog):
 def open_nvr_web(parent, cfg: dict):
     url = C.nvr_web_url(cfg)
     if not url:
-        QMessageBox.information(parent, 'เว็บ NVR', 'ยังไม่ได้ตั้งที่อยู่ NVR (ตั้งค่า → NVR)')
+        QMessageBox.information(parent, tr('เว็บ NVR'), tr('ยังไม่ได้ตั้งที่อยู่ NVR (ตั้งค่า → NVR)'))
         return
     QDesktopServices.openUrl(QUrl(url))
 
 
 def needs_reload(old: dict, new: dict) -> bool:
-    """ค่าที่ทำให้หน้าต่างภาพสดต้องสร้างใหม่ (รายชื่อกล้อง, URL, ตัวเล่น)"""
-    keys = ('nvr', 'cameras', 'channel_names')
+    """ค่าที่ทำให้หน้าต่างภาพสดต้องสร้างใหม่ (รายชื่อกล้อง, URL, ตัวเล่น, ภาษา)"""
+    keys = ('nvr', 'cameras', 'channel_names', 'language')
     if any(old.get(k) != new.get(k) for k in keys):
         return True
     if old['live'].get('hwdec') != new['live'].get('hwdec'):

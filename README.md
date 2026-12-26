@@ -9,7 +9,7 @@ A Linux desktop app for Dahua NVRs — low-latency live view, on-device AI perso
 
 ![CCTV Desktop main window (illustration)](docs/screenshot.png)
 
-> The user interface is currently in Thai.
+> The user interface is available in English and Thai. It follows the system language; change it at the top of the settings window.
 
 ## Features
 
@@ -31,7 +31,7 @@ A Linux desktop app for Dahua NVRs — low-latency live view, on-device AI perso
 Download `cctv-desktop_<version>_amd64.deb` from [Releases](https://github.com/goragodwiriya/cctv-desktop/releases/latest), then:
 
 ```bash
-sudo apt install ./cctv-desktop_1.2.1_amd64.deb
+sudo apt install ./cctv-desktop_1.3.0_amd64.deb
 ```
 
 The package bundles Python and all Python libraries under `/opt/cctv-desktop`; no pip needed.
@@ -92,6 +92,17 @@ The first time detection runs, the selected model is downloaded automatically (`
 | `yolox_tiny` | ~23 ms | fast |
 | `yolox_s` | ~90–140 ms | default, balanced |
 | `yolox_m` | ~220 ms | most accurate |
+
+### Run the tests
+
+```bash
+tests/run.sh                 # everything, on a virtual display
+tests/run.sh tests.test_gui  # one file
+```
+
+Needs `xvfb`, `x11-utils` and the Python packages from `install.sh` (or set `PYTHON=`). With `openbox` or `metacity` installed, always-on-top is also checked against a real window manager.
+
+User-visible text is written in Thai inside `tr('…')`; its English translation goes in `cctv_desktop/i18n.py`, and the tests report anything missing.
 
 ## How it works
 

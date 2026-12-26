@@ -8,6 +8,7 @@ import os
 from typing import Callable
 
 from . import config as C
+from .i18n import tr
 
 BASE_URL = 'https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0'
 SIZES_MB = {'yolox_nano': 4, 'yolox_tiny': 20, 'yolox_s': 35, 'yolox_m': 97}
@@ -27,7 +28,7 @@ def download(name: str, progress: Callable[[int, int], None] | None = None,
     """ดาวน์โหลดลงไฟล์ .part แล้วค่อยเปลี่ยนชื่อ (ไฟล์ไม่ครบจะไม่ถูกใช้) · คืน path"""
     import requests
     if name not in SIZES_MB:
-        raise ValueError(f'ไม่รู้จักโมเดล {name}')
+        raise ValueError(tr('ไม่รู้จักโมเดล {name}', name=name))
     C.ensure_dirs()
     dst = path(name)
     part = dst.with_suffix('.onnx.part')
@@ -40,13 +41,13 @@ def download(name: str, progress: Callable[[int, int], None] | None = None,
                 if cancelled and cancelled():
                     f.close()
                     part.unlink(missing_ok=True)
-                    raise InterruptedError('ยกเลิกแล้ว')
+                    raise InterruptedError(tr('ยกเลิกแล้ว'))
                 f.write(chunk)
                 done += len(chunk)
                 if progress:
                     progress(done, total)
     if done < 1_000_000:
         part.unlink(missing_ok=True)
-        raise IOError('ไฟล์ที่ได้ไม่ครบ')
+        raise IOError(tr('ไฟล์ที่ได้ไม่ครบ'))
     os.replace(part, dst)
     return str(dst)

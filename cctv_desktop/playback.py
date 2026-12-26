@@ -17,7 +17,8 @@ from PySide6.QtWidgets import (QComboBox, QDateEdit, QHBoxLayout, QLabel, QPushB
                                QWidget)
 
 from . import config as C
-from .labels import label_th
+from .i18n import tr
+from .labels import kind_label
 from .nvr import Nvr
 from .theme import heading, icon
 from .widgets import MpvView, local_to_pts, pts_to_local
@@ -173,7 +174,7 @@ class PlaybackWindow(QWidget):
 
     def __init__(self, cfg: dict, cams: list[dict]):
         super().__init__(None, Qt.Window)
-        self.setWindowTitle('ย้อนดูภาพบันทึก — CCTV')
+        self.setWindowTitle(tr('ย้อนดูภาพบันทึก — CCTV'))
         self.resize(1280, 820)
         self.cfg = cfg
         self.cams = [c for c in cams if c.get('channel')]
@@ -188,15 +189,15 @@ class PlaybackWindow(QWidget):
         self.date.setDisplayFormat('dd/MM/yyyy')
         self.time = QTimeEdit(QTime.currentTime().addSecs(-300))
         self.time.setDisplayFormat('HH:mm:ss')
-        go = QPushButton(icon('play'), 'เล่นจากเวลานี้')
+        go = QPushButton(icon('play'), tr('เล่นจากเวลานี้'))
         go.setObjectName('primary')
         go.clicked.connect(lambda: self.play_at(self._picked_ts()))
-        self.info = QLabel('' if self.cams else 'ไม่มีกล้องที่เชื่อมต่อผ่าน NVR')
+        self.info = QLabel('' if self.cams else tr('ไม่มีกล้องที่เชื่อมต่อผ่าน NVR'))
         self.info.setObjectName('muted')
         self.info.setWordWrap(True)
         go.setEnabled(bool(self.cams))
         top = QHBoxLayout()
-        for wdg in (heading('ย้อนดู'), QLabel('กล้อง'), self.cam_box, QLabel('วันที่'), self.date, QLabel('เวลา'), self.time, go):
+        for wdg in (heading(tr('ย้อนดู')), QLabel(tr('กล้อง')), self.cam_box, QLabel(tr('วันที่')), self.date, QLabel(tr('เวลา')), self.time, go):
             top.addWidget(wdg)
         top.addStretch(1)
         top.addWidget(self.info)
@@ -208,17 +209,17 @@ class PlaybackWindow(QWidget):
         self.clock = QLabel('--:--:--')
         self.clock.setStyleSheet('font-size:20px;font-weight:600;min-width:110px')
         ctl = QHBoxLayout()
-        for text, sec in (('1 นาที', -60), ('10 วิ', -10)):
+        for text, sec in ((tr('1 นาที'), -60), (tr('10 วิ'), -10)):
             b = QPushButton(icon('chevron-left'), text)
-            b.setToolTip(f'ถอยหลัง {text}')
+            b.setToolTip(tr('ถอยหลัง {text}', text=text))
             b.clicked.connect(lambda _=False, s=sec: self.step(s))
             ctl.addWidget(b)
-        self.pause_btn = QPushButton(icon('pause'), 'พัก')
+        self.pause_btn = QPushButton(icon('pause'), tr('พัก'))
         self.pause_btn.clicked.connect(self.toggle_pause)
         ctl.addWidget(self.pause_btn)
-        for text, sec in (('10 วิ', 10), ('1 นาที', 60)):
+        for text, sec in ((tr('10 วิ'), 10), (tr('1 นาที'), 60)):
             b = QPushButton(icon('chevron-right'), text)
-            b.setToolTip(f'เดินหน้า {text}')
+            b.setToolTip(tr('เดินหน้า {text}', text=text))
             b.clicked.connect(lambda _=False, s=sec: self.step(s))
             ctl.addWidget(b)
         self.speed = QComboBox()
@@ -226,9 +227,9 @@ class PlaybackWindow(QWidget):
             self.speed.addItem(f'{s:g}x', s)
         self.speed.setCurrentIndex(1)
         self.speed.currentIndexChanged.connect(lambda: setattr(self.view.mpv, 'speed', self.speed.currentData()))
-        ctl.addWidget(QLabel('ความเร็ว'))
+        ctl.addWidget(QLabel(tr('ความเร็ว')))
         ctl.addWidget(self.speed)
-        snap = QPushButton(icon('image'), 'บันทึกภาพ')
+        snap = QPushButton(icon('image'), tr('บันทึกภาพ'))
         snap.clicked.connect(self.save_still)
         ctl.addWidget(snap)
         ctl.addStretch(1)
@@ -268,7 +269,7 @@ class PlaybackWindow(QWidget):
         self.timeline.set_day(day0)
         self.timeline.segments = []
         self.timeline.events = self._events(cam['id'], day0, day0 + 86400)
-        self.info.setText('กำลังค้นภาพบันทึก…')
+        self.info.setText(tr('กำลังค้นภาพบันทึก…'))
         cfg = self.cfg
 
         def work():
@@ -276,7 +277,7 @@ class PlaybackWindow(QWidget):
                 segs = Nvr(cfg).recordings(cam['channel'], day)
                 self._sig.emit('segments', (cam['id'], day0, segs))
             except Exception as e:  # noqa: BLE001
-                self._sig.emit('info', f'ค้นภาพบันทึกไม่ได้: {C.redact(str(e))}')
+                self._sig.emit('info', tr('ค้นภาพบันทึกไม่ได้: {v}', v=C.redact(str(e))))
         threading.Thread(target=work, daemon=True).start()
 
     @staticmethod
@@ -327,7 +328,7 @@ class PlaybackWindow(QWidget):
         if self.dl:
             self.dl.cancel()
         self.view.stop()
-        self.view.set_message('กำลังโหลดภาพบันทึก…')
+        self.view.set_message(tr('กำลังโหลดภาพบันทึก…'))
         # NVR ปัดจุดเริ่มไปตามดัชนีของไฟล์บันทึก (วัดได้ทั้งเร็วกว่าและช้ากว่าที่ขอ ~1 นาที)
         # จึงขอเผื่อก่อนหน้า แล้วให้ mpv กรอไปเวลาจริงที่ต้องการ (เวลาในไฟล์ .dav แม่นระดับเฟรม)
         start = ts - LEAD_SEC
@@ -360,7 +361,7 @@ class PlaybackWindow(QWidget):
             if cam and cam['id'] == cam_id and self.timeline.day0 == day0:
                 self.timeline.segments = segs
                 total = sum(e - s for s, e in segs)
-                self.info.setText(f'มีภาพบันทึก {total / 3600:.1f} ชม.' if segs else 'วันนี้ไม่มีภาพบันทึก')
+                self.info.setText(tr('มีภาพบันทึก {v:.1f} ชม.', v=total / 3600) if segs else tr('วันนี้ไม่มีภาพบันทึก'))
                 self.timeline.update()
         elif kind == 'info':
             self.info.setText(val)
@@ -369,7 +370,7 @@ class PlaybackWindow(QWidget):
                 self.view.set_message('')
                 self.view.play('appending://' + str(val.path), demuxer_lavf_format='dhav')
                 self.pause_btn.setIcon(icon('pause'))
-                self.pause_btn.setText('พัก')
+                self.pause_btn.setText(tr('พัก'))
         elif kind == 'loaded':
             if self.target is not None:
                 self._seek(self.target)
@@ -379,9 +380,9 @@ class PlaybackWindow(QWidget):
             if d is not self.dl:
                 return
             if d.error and d.size == 0:
-                self.view.set_message(f'โหลดไม่ได้: {d.error}')
+                self.view.set_message(tr('โหลดไม่ได้: {error}', error=d.error))
             self.timeline.loaded = (d.start, self._loaded_end())
-            self.info.setText(f'โหลดแล้ว {d.size / 1e6:.0f} MB' + (' (ครบช่วง)' if d.done else ''))
+            self.info.setText(tr('โหลดแล้ว {v:.0f} MB', v=d.size / 1e6) + (tr(' (ครบช่วง)') if d.done else ''))
             self.timeline.update()
         elif kind == 'pos':
             if val is None:
@@ -411,7 +412,7 @@ class PlaybackWindow(QWidget):
         p = not self.view.mpv.pause
         self.view.mpv.pause = p
         self.pause_btn.setIcon(icon('play' if p else 'pause'))
-        self.pause_btn.setText('เล่นต่อ' if p else 'พัก')
+        self.pause_btn.setText(tr('เล่นต่อ') if p else tr('พัก'))
 
     def save_still(self):
         from .gui import save_screenshot
@@ -426,4 +427,4 @@ class PlaybackWindow(QWidget):
         super().closeEvent(e)
 
 
-__all__ = ['PlaybackWindow', 'label_th']
+__all__ = ['PlaybackWindow', 'kind_label']

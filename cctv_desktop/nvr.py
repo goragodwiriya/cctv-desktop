@@ -15,6 +15,8 @@ import requests
 import urllib3
 from requests.auth import HTTPDigestAuth
 
+from .i18n import tr
+
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
 
@@ -68,7 +70,7 @@ class Nvr:
                     self._scheme_cache[self.host] = loc.scheme
                 return self.get(path, timeout, stream)
         if r.status_code == 401:
-            raise AuthError('รหัสผ่าน NVR ไม่ถูกต้อง')
+            raise AuthError(tr('รหัสผ่าน NVR ไม่ถูกต้อง'))
         return r
 
     def ping(self) -> bool:
@@ -99,7 +101,7 @@ class Nvr:
         r = self.get(cgi + 'factory.create')
         obj = parse_kv(r.text).get('result', '')
         if r.status_code != 200 or not obj:
-            raise requests.RequestException('NVR ไม่ตอบการค้นไฟล์')
+            raise requests.RequestException(tr('NVR ไม่ตอบการค้นไฟล์'))
         d = day.strftime('%Y-%m-%d')
         items: list[tuple[float, float]] = []
         try:
@@ -149,5 +151,5 @@ class Nvr:
         r = self.get(path, 30, stream=True)
         if r.status_code != 200:
             r.close()
-            raise requests.RequestException(f'NVR ตอบ {r.status_code}')
+            raise requests.RequestException(tr('NVR ตอบ {status_code}', status_code=r.status_code))
         return r
