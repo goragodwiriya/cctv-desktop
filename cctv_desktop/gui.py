@@ -22,11 +22,11 @@ from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtGui import QAction, QColor, QDesktopServices, QIcon, QImageReader, QKeySequence, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDateEdit, QDialog, QDialogButtonBox,
                                QDockWidget, QGridLayout, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
-                               QMainWindow, QMenu, QMessageBox, QPushButton, QSizePolicy, QSystemTrayIcon, QToolBar,
-                               QVBoxLayout, QWidget)
+                               QMainWindow, QMenu, QMessageBox, QPushButton, QRadioButton, QSizePolicy, QSystemTrayIcon, QToolBar,
+                               QToolButton, QVBoxLayout, QWidget)
 
 from . import config as C
-from . import i18n, service
+from . import alerts, i18n, service
 from .i18n import N_, tr
 from .labels import kind_label
 from .settings import SettingsDialog, needs_reload, open_nvr_web
@@ -68,7 +68,7 @@ class Tile(MpvView):
         self.contextMenu.connect(lambda pos: win.tile_menu(self, pos))
         self.set_title(cam['name'])
         if win.cfg['live'].get('show_zones'):
-            self.set_zones(cam.get('ignore'))
+            self.set_zones(cam.get('ignore'), cam.get('alert'))
 
     def start(self, quality: str):
         if quality != self.quality or not self.url:
@@ -172,13 +172,14 @@ class PopoutWindow(QWidget):
         super().closeEvent(e)
 
 
-# ---------------------------------------------------------------- กำหนดพื้นที่ไม่ตรวจ
+# ---------------------------------------------------------------- กำหนดพื้นที่ไม่ตรวจ / แจ้งเฉพาะในกรอบ
 
 class ZoneCanvas(QLabel):
-    def __init__(self, pixmap: QPixmap, zones: list):
+    def __init__(self, pixmap: QPixmap, ignore: list, alert: list):
         super().__init__()
         self.base = pixmap
-        self.zones = [list(z) for z in zones]
+        self.zones = {'ignore': [list(z) for z in ignore], 'alert': [list(z) for z in alert]}
+        self.kind = 'ignore'   # ชนิดของกรอบที่กำลังวาด
         self.drag: QPoint | None = None
         self.cur: QPoint | None = None
         self.setFixedSize(pixmap.size())
@@ -188,11 +189,12 @@ class ZoneCanvas(QLabel):
         p = QPainter(self)
         p.drawPixmap(0, 0, self.base)
         w, h = self.width(), self.height()
-        p.setPen(QPen(QColor('#ffcc00'), 2))
-        for x1, y1, x2, y2 in self.zones:
-            r = QRectF(x1 * w, y1 * h, (x2 - x1) * w, (y2 - y1) * h)
-            p.fillRect(r, QColor(0, 0, 0, 150))
-            p.drawRect(r)
+        for kind, line, fill in (('ignore', '#ffcc00', QColor(0, 0, 0, 150)), ('alert', '#7fd38a', QColor(127, 211, 138, 45))):
+            p.setPen(QPen(QColor(line), 2))
+            for x1, y1, x2, y2 in self.zones[kind]:
+                r = QRectF(x1 * w, y1 * h, (x2 - x1) * w, (y2 - y1) * h)
+                p.fillRect(r, fill)
+                p.drawRect(r)
         if self.drag and self.cur:
             p.setPen(QPen(QColor('#ffffff'), 2, Qt.DashLine))
             p.drawRect(QRect(self.drag, self.cur).normalized())
@@ -201,7 +203,8 @@ class ZoneCanvas(QLabel):
         pt = e.position().toPoint()
         if e.button() == Qt.RightButton:   # คลิกขวาในกรอบ = ลบกรอบนั้น
             fx, fy = pt.x() / self.width(), pt.y() / self.height()
-            self.zones = [z for z in self.zones if not (z[0] <= fx <= z[2] and z[1] <= fy <= z[3])]
+            self.zones[self.kind] = [z for z in self.zones[self.kind]
+                                     if not (z[0] <= fx <= z[2] and z[1] <= fy <= z[3])]
             self.update()
         else:
             self.drag = self.cur = pt
@@ -216,8 +219,8 @@ class ZoneCanvas(QLabel):
             r = QRect(self.drag, self.cur).normalized()
             if r.width() > 6 and r.height() > 6:
                 w, h = self.width(), self.height()
-                self.zones.append([round(max(0, r.left() / w), 4), round(max(0, r.top() / h), 4),
-                                   round(min(1, r.right() / w), 4), round(min(1, r.bottom() / h), 4)])
+                self.zones[self.kind].append([round(max(0, r.left() / w), 4), round(max(0, r.top() / h), 4),
+                                              round(min(1, r.right() / w), 4), round(min(1, r.bottom() / h), 4)])
         self.drag = self.cur = None
         self.update()
 
@@ -225,21 +228,28 @@ class ZoneCanvas(QLabel):
 class ZoneDialog(QDialog):
     def __init__(self, parent, cam: dict, pixmap: QPixmap, detect: bool):
         super().__init__(parent)
-        self.setWindowTitle(tr('พื้นที่ไม่ตรวจจับ — {name}', name=cam['name']))
+        self.setWindowTitle(tr('พื้นที่ตรวจจับและแจ้งเตือน — {name}', name=cam['name']))
         pm = pixmap.scaled(960, 540, Qt.KeepAspectRatio, Qt.SmoothTransformation)
-        self.canvas = ZoneCanvas(pm, cam.get('ignore') or [])
+        self.canvas = ZoneCanvas(pm, cam.get('ignore') or [], cam.get('alert') or [])
         self.detect = QCheckBox(tr('ตรวจจับคน/ความเคลื่อนไหวในกล้องนี้'))
         self.detect.setChecked(detect)
         clear = QPushButton(tr('ล้างทั้งหมด'))
-        clear.clicked.connect(lambda: (self.canvas.zones.clear(), self.canvas.update()))
+        clear.clicked.connect(lambda: ([z.clear() for z in self.canvas.zones.values()], self.canvas.update()))
         bb = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
         bb.button(QDialogButtonBox.Save).setText(tr('บันทึก'))
         bb.button(QDialogButtonBox.Cancel).setText(tr('ยกเลิก'))
         bb.accepted.connect(self.accept)
         bb.rejected.connect(self.reject)
         lay = QVBoxLayout(self)
-        lay.addWidget(QLabel(tr('ลากเมาส์เพื่อกำหนดพื้นที่ที่ไม่ต้องตรวจ (เช่นถนน ต้นไม้ไหว) · คลิกขวาในกรอบเพื่อลบ\n'
-                             'คน/วัตถุที่ "เท้า" อยู่ในกรอบจะไม่ถูกนับ และความเคลื่อนไหวในกรอบจะไม่ถูกนับ')))
+        self.ignore_btn = QRadioButton(tr('ไม่ตรวจจับในกรอบนี้ (เช่นถนน ต้นไม้ไหว)'))
+        self.alert_btn = QRadioButton(tr('แจ้งเตือนเฉพาะในกรอบนี้ (นอกกรอบยังบันทึกเหตุการณ์ แต่ไม่แจ้ง)'))
+        self.ignore_btn.setStyleSheet('color:#ffcc00')
+        self.alert_btn.setStyleSheet('color:#7fd38a')
+        self.ignore_btn.setChecked(True)
+        self.alert_btn.toggled.connect(lambda on: setattr(self.canvas, 'kind', 'alert' if on else 'ignore'))
+        lay.addWidget(self.ignore_btn)
+        lay.addWidget(self.alert_btn)
+        lay.addWidget(QLabel(tr('เลือกชนิดกรอบ แล้วลากเมาส์บนภาพ · คลิกขวาในกรอบชนิดที่เลือกเพื่อลบ · คน/วัตถุนับจากตำแหน่ง "เท้า"')))
         lay.addWidget(self.canvas, 0, Qt.AlignCenter)
         row = QHBoxLayout()
         row.addWidget(self.detect)
@@ -577,6 +587,14 @@ class MainWindow(QMainWindow):
         self.detect_box.setCurrentIndex(self.detect_box.findData(self.app.detect.mode))
         self.detect_box.currentIndexChanged.connect(lambda: self.app.detect.set_mode(self.detect_box.currentData()))
         tb.addWidget(self.detect_box)
+        self.mute_btn = QToolButton()
+        self.mute_btn.setIcon(icon('bell'))
+        self.mute_btn.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.mute_btn.setPopupMode(QToolButton.InstantPopup)
+        self.mute_btn.setToolTip(tr('ปิดเสียงแจ้งเตือนชั่วคราว ทั้งบนเดสก์ท็อปและ Telegram (ยังบันทึกเหตุการณ์ตามปกติ)'))
+        self.mute_btn.setMenu(self.app.mute_menu)
+        tb.addWidget(self.mute_btn)
+        self.update_mute()
         self.top_act = QAction(icon('pin'), tr('อยู่บนสุด'), self, checkable=True)
         self.top_act.setShortcut(QKeySequence('Ctrl+T'))
         self.top_act.setToolTip(tr('ให้หน้าต่างนี้อยู่บนสุดทับโปรแกรมอื่น (Ctrl+T)'))
@@ -616,6 +634,10 @@ class MainWindow(QMainWindow):
             act.setShortcut(QKeySequence(key))
             act.triggered.connect(lambda _=False, d=d: self.set_page(self.page + d))
             self.addAction(act)
+
+    def update_mute(self):
+        self.mute_btn.setText(self.app.mute_text())
+        self.mute_btn.setStyleSheet('color:#e6b84d' if self.app.muted() else '')
 
     # ----- จัดตาราง
 
@@ -732,7 +754,7 @@ class MainWindow(QMainWindow):
         pb = m.addAction(tr('ย้อนดูกล้องนี้')) if cam.get('channel') else None
         shot = m.addAction(tr('บันทึกภาพ'))
         m.addSeparator()
-        zone = m.addAction(tr('ตั้งพื้นที่ไม่ตรวจจับ…'))
+        zone = m.addAction(tr('ตั้งพื้นที่ตรวจจับและแจ้งเตือน…'))
         m.addSeparator()
         info = m.addAction(tr('สตรีม: {v}', v='HD (main)' if tile.quality == 'hd' else 'SD (sub)'))
         info.setEnabled(False)
@@ -768,13 +790,15 @@ class MainWindow(QMainWindow):
             return
         cfg = C.load()
         st = cfg.setdefault('camera_settings', {})
-        st[str(cam['id'])] = {'detect': dlg.detect.isChecked(), 'ignore': dlg.canvas.zones}
+        zones = dlg.canvas.zones
+        st[str(cam['id'])] = {**(st.get(str(cam['id'])) or {}), 'detect': dlg.detect.isChecked(), **zones}
         C.save(cfg)   # engine เห็นไฟล์เปลี่ยนแล้วเริ่มใหม่เอง
-        cam['ignore'] = dlg.canvas.zones
+        cam.update(zones)
         cam['detect'] = dlg.detect.isChecked()
         self.cfg = self.app.cfg = cfg
-        tile.set_zones(cam['ignore'])
-        QTimer.singleShot(4000, lambda: tile.set_zones([]))   # แสดงกรอบให้เห็นครู่หนึ่ง
+        tile.set_zones(cam['ignore'], cam['alert'])
+        if not cfg['live'].get('show_zones'):
+            QTimer.singleShot(4000, tile, lambda: tile.set_zones([]))   # แสดงกรอบให้เห็นครู่หนึ่ง
         self.statusBar().showMessage(tr('บันทึกพื้นที่แล้ว') + (tr(' — การตรวจจับกำลังเริ่มใหม่') if self.app.client.connected else
                                                          tr(' (มีผลเมื่อเปิดการตรวจจับ)')), 6000)
 
@@ -845,6 +869,8 @@ class MainWindow(QMainWindow):
             self.events.on_event(m['event'])
 
     def _refresh_badges(self):
+        if self.mute_btn.text() != self.app.mute_text():   # ครบเวลาแล้ว
+            self.update_mute()
         for t in self.tiles.values():
             if t.isVisible():
                 t.update_title()
@@ -945,6 +971,10 @@ class App(QObject):
         self.server.newConnection.connect(self._incoming)
         qapp.aboutToQuit.connect(self._quit)
         qapp.commitDataRequest.connect(lambda *_: setattr(self, 'quitting', True))   # ออกจากระบบ: ไม่ขวางการปิด
+        C.clean_tmp('pb-*.dav', 'export-*.dav')
+        self.mute_until = alerts.muted_until()
+        self.mute_menu = QMenu()
+        self.mute_menu.aboutToShow.connect(self._fill_mute_menu)
         self.discovered.connect(self.reload, Qt.QueuedConnection)
         self.detect.on_start()
         self.discover()
@@ -960,6 +990,38 @@ class App(QObject):
             if C.read_channels_cache().get('list'):
                 self.discovered.emit()
         threading.Thread(target=work, daemon=True).start()
+
+    # ----- ปิดเสียงแจ้งเตือนชั่วคราว (engine อ่านไฟล์เดียวกันก่อนแจ้งทุกครั้ง)
+
+    def muted(self) -> bool:
+        return self.mute_until > time.time()
+
+    def mute_text(self) -> str:
+        if not self.muted():
+            return tr('แจ้งเตือน: เปิด')
+        if self.mute_until >= alerts.FOREVER:
+            return tr('แจ้งเตือน: ปิดเสียงอยู่')
+        t = dt.datetime.fromtimestamp(self.mute_until)
+        return tr('แจ้งเตือน: ปิดเสียงถึง {v}', v=t.strftime('%H:%M' if t.date() == dt.date.today() else '%d/%m %H:%M'))
+
+    def _fill_mute_menu(self):
+        m = self.mute_menu
+        m.clear()
+        if self.muted():
+            m.addAction(icon('bell'), tr('เปิดแจ้งเตือนอีกครั้ง'), lambda: self.set_mute(0))
+            m.addSeparator()
+        for label, minutes in ((tr('ปิดเสียง 30 นาที'), 30), (tr('ปิดเสียง 1 ชั่วโมง'), 60), (tr('ปิดเสียง 4 ชั่วโมง'), 240)):
+            m.addAction(label, lambda n=minutes: self.set_mute(time.time() + n * 60))
+        now = dt.datetime.now()
+        morning = now.replace(hour=7, minute=0, second=0, microsecond=0) + dt.timedelta(days=now.hour >= 7)
+        m.addAction(tr('ปิดเสียงถึง 7 โมงเช้า'), lambda: self.set_mute(morning.timestamp()))
+        m.addAction(tr('ปิดเสียงจนกว่าจะเปิดเอง'), lambda: self.set_mute(alerts.FOREVER))
+
+    def set_mute(self, until: float):
+        alerts.set_mute(until)
+        self.mute_until = until
+        if self.win:
+            self.win.update_mute()
 
     # ----- tray
 
@@ -985,6 +1047,8 @@ class App(QObject):
         menu = self.tray_menu
         menu.clear()
         menu.addAction(tr('เปิดหน้าต่าง'), self.show_main)
+        self.mute_menu.setTitle(tr('แจ้งเตือน'))
+        menu.addMenu(self.mute_menu)
         menu.addAction(tr('ตั้งค่า…'), self.open_settings)
         menu.addSeparator()
         menu.addAction(tr('ออกจากโปรแกรม'), self.quit)

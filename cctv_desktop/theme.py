@@ -77,6 +77,11 @@ QCheckBox::indicator { width: 14px; height: 14px; border: 1px solid #59667a;
                        border-radius: 3px; background: #202631; }
 QCheckBox::indicator:checked { background: #305eab; border-color: #6396e0; image: url("@icons/check.svg"); }
 QCheckBox::indicator:disabled { border-color: #394251; background: #303744; }
+QRadioButton::indicator { width: 12px; height: 12px; border: 1px solid #7a889d; border-radius: 7px; background: #202631; }
+QRadioButton::indicator:checked { border: 4px solid #6396e0; width: 6px; height: 6px; background: #ffffff; }
+QToolButton[popupMode="2"] { padding-right: 20px; }
+QToolButton::menu-indicator { subcontrol-origin: padding; subcontrol-position: right center; right: 5px;
+                              width: 12px; height: 12px; image: url("@icons/chevron-down.svg"); }
 QDockWidget::title { background: #1b212b; padding: 8px 12px; text-align: left; }
 QMainWindow::separator { background: #2d3643; width: 3px; height: 3px; }
 QMainWindow::separator:hover { background: #638ac2; }

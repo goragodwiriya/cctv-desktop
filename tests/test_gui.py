@@ -14,8 +14,8 @@ from PySide6.QtCore import QEvent
 from PySide6.QtWidgets import QApplication, QDialog, QSystemTrayIcon
 
 from cctv_desktop import config as C
-from cctv_desktop import engine, gui, i18n
-from cctv_desktop.widgets import MpvView, mpv, pts_to_local
+from cctv_desktop import alerts, engine, gui, i18n, playback
+from cctv_desktop.widgets import MpvView, local_to_pts, mpv, pts_to_local
 
 VIDEO = os.path.join(os.environ['TMPDIR'], 'cam.mp4')
 _mpv_init = mpv.MPV.__init__
@@ -208,6 +208,134 @@ class Views(GuiTest):
         self.assertEqual(self.ctl.win.windowTitle(), 'CCTV Desktop')
         self.assertIn('Quit', [a.text() for a in self.ctl.tray_menu.actions()])
         self.assertTrue(pump(self.playing))
+
+
+class Alerts(GuiTest):
+    def test_mute_menu(self):
+        c, win = self.ctl, self.ctl.win
+        self.addCleanup(alerts.set_mute, 0)
+        c._fill_mute_menu()
+        next(a for a in c.mute_menu.actions() if '1 ชั่วโมง' in a.text()).trigger()
+        self.assertAlmostEqual(alerts.muted_until(), time.time() + 3600, delta=5)
+        self.assertIn('ปิดเสียงถึง', win.mute_btn.text())
+        c.mute_until = time.time() - 1   # ครบเวลา → ปุ่มกลับเอง
+        self.assertTrue(pump(lambda: win.mute_btn.text() == 'แจ้งเตือน: เปิด', 3))
+        c.set_mute(alerts.FOREVER)
+        c._fill_mute_menu()
+        c.mute_menu.actions()[0].trigger()
+        self.assertEqual((alerts.muted_until(), win.mute_btn.text()), (0, 'แจ้งเตือน: เปิด'))
+
+    def test_zones_are_saved(self):
+        win = self.ctl.win
+
+        def draw(dlg):
+            dlg.canvas.zones['ignore'].append([0, 0, 0.2, 0.2])
+            dlg.alert_btn.setChecked(True)
+            dlg.canvas.zones[dlg.canvas.kind].append([0.5, 0.5, 1, 1])
+            dlg.grab()
+            return QDialog.Accepted
+        with mock.patch.object(gui.ZoneDialog, 'exec', draw):
+            win.edit_zones(win.tiles[1])
+        cam = C.cameras(C.load())[0]
+        self.assertEqual((cam['ignore'], cam['alert']), ([[0, 0, 0.2, 0.2]], [[0.5, 0.5, 1, 1]]))
+        self.assertEqual(win.tiles[1].alert_zones, cam['alert'])
+
+    def test_settings_keep_schedule_and_zones(self):
+        cfg = C.load()
+        cfg['camera_settings'] = {'1': {'detect': True, 'alert': [[0, 0, 1, 1]]}}
+        cfg['notify'].update(telegram_media='photo', schedule={'enabled': True, 'from': '21:30', 'to': '05:15', 'days': [4, 5]})
+        dlg = gui.SettingsDialog(None, cfg)
+        self.addCleanup(dlg.deleteLater)
+        out = dlg._build()
+        self.assertEqual((out['notify'], out['camera_settings']), (cfg['notify'], cfg['camera_settings']))
+
+
+class Playback(unittest.TestCase):
+    """หน้าย้อนดูกับ NVR ปลอมที่ส่งไฟล์วิดีโอ (เวลาในไฟล์เริ่มที่ t0)"""
+
+    def setUp(self):
+        C.ensure_dirs()
+        self.t0 = float(int(time.time()) - 7200)
+        self.src = os.path.join(os.environ['TMPDIR'], 'rec.mkv')
+        base = int(local_to_pts(self.t0)) * 1000
+        with av.open(VIDEO) as i, av.open(self.src, 'w') as o:
+            s = o.add_stream_from_template(i.streams.video[0])
+            for p in i.demux(video=0):
+                if p.dts is not None:
+                    off = round(base / 1000 / p.time_base)
+                    p.pts, p.dts, p.stream = p.pts + off, p.dts + off, s
+                    o.mux(p)
+        self.nvr = mock.patch.object(playback, 'Nvr').start()
+        self.addCleanup(mock.patch.stopall)
+        self.nvr.return_value.recordings.return_value = []
+        self.nvr.return_value.open_download.side_effect = lambda *a: FakeDownload(self.src)
+        cam = {'id': 1, 'name': 'a/b', 'channel': 1}
+        self.w = playback.PlaybackWindow(C._merge(C.DEFAULTS, {'live': {'hwdec': 'no'}}), [cam])
+        self.addCleanup(self.w.close)
+        self.w.show()
+        self.cam = cam
+        self.dst = os.path.join(os.environ['TMPDIR'], 'export.mp4')
+
+    def leftovers(self):
+        return [p.name for p in C.TMP_DIR.glob('*.dav')] + [f for f in os.listdir(os.environ['TMPDIR']) if f.endswith('.part')]
+
+    def test_export(self):
+        w = self.w
+        w.set_mark(0, self.t0 + 20)
+        self.assertFalse(w.export_btn.isEnabled())
+        w.set_mark(1, self.t0 + 40)
+        self.assertTrue(w.export_btn.isEnabled())
+        w.grab()
+        with mock.patch.object(playback.QFileDialog, 'getSaveFileName', return_value=(self.dst, '')):
+            w.export_btn.click()
+        self.assertTrue(pump(lambda: w.export is None, 20))
+        self.assertIn(self.dst, w.export_info.text())
+        self.assertNotIn('มีภาพเฉพาะ', w.export_info.text())
+        with av.open(self.dst) as c:
+            self.assertGreaterEqual(c.duration / 1e6, 19)
+        self.assertEqual(self.leftovers(), [])
+
+    def test_short_recording_is_reported(self):
+        self.w.start_export(self.cam, self.t0 + 60, self.t0 + 500, self.dst)
+        self.assertTrue(pump(lambda: self.w.export is None, 20))
+        self.assertIn('มีภาพเฉพาะ', self.w.export_info.text())
+
+    def test_failed_and_cancelled_export_leave_nothing(self):
+        if os.path.exists(self.dst):
+            os.unlink(self.dst)
+        with mock.patch.object(playback.QMessageBox, 'warning') as warn:
+            self.w.start_export(self.cam, self.t0 + 5000, self.t0 + 5010, self.dst)
+            self.assertTrue(pump(lambda: self.w.export is None, 20))
+            warn.assert_called_once()
+        self.w.start_export(self.cam, self.t0 + 1, self.t0 + 100, self.dst)
+        self.w.toggle_export()
+        self.assertTrue(pump(lambda: self.w.export is None, 20))
+        self.assertEqual((self.leftovers(), os.path.exists(self.dst)), ([], False))
+
+    def test_cancelled_download_is_removed(self):
+        """เคยค้าง: ยกเลิกระหว่างโหลดแล้วไฟล์ไม่ถูกลบ"""
+        self.nvr.return_value.open_download.side_effect = lambda *a: FakeDownload(self.src, delay=0.3)
+        d = playback.Download({}, 1, 0, 1, lambda d: None, lambda d: None)
+        d.cancel()
+        self.assertTrue(pump(lambda: d.done, 10))
+        self.assertFalse(d.path.exists())
+
+
+class FakeDownload:
+    def __init__(self, path, delay=0.0):
+        with open(path, 'rb') as f:
+            self.data = f.read()
+        time.sleep(delay)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        pass
+
+    def iter_content(self, n):
+        for i in range(0, len(self.data), n):
+            yield self.data[i:i + n]
 
 
 class PlaybackFile(unittest.TestCase):

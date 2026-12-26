@@ -34,6 +34,59 @@ def fmt_time(ts: float) -> str:
     return dt.datetime.fromtimestamp(ts).strftime('%Y-%m-%d %H:%M:%S').replace(' ', '%20')
 
 
+def _dav_time(b: bytes) -> dt.datetime | None:
+    """เวลา 4 ไบต์ในหัวเฟรม DHAV: ปี(6) เดือน(4) วัน(5) ชม.(5) นาที(6) วินาที(6)"""
+    v = int.from_bytes(b, 'little')
+    try:
+        return dt.datetime(2000 + (v >> 26), v >> 22 & 15, v >> 17 & 31, v >> 12 & 31, v >> 6 & 63, v & 63)
+    except ValueError:
+        return None
+
+
+def dav_frames(chunks, start: float, end: float, slack: float = 600):
+    """กรองสตรีม .dav ให้เหลือเฟรมเต็มที่เวลาอยู่ในช่วงที่ขอ (yield 1 ครั้งต่อ chunk อาจว่าง)
+
+    ไฟล์จาก NVR เริ่มกลางเฟรม และต้นไฟล์บันทึกมีภาพเก่าที่ค้างบนดิสก์ปนมา (อาจคนละ codec ทำให้อ่านภาพจริงผิดทั้งไฟล์)
+    ข้อมูลที่ไม่ใช่ DHAV ปล่อยผ่านตามเดิม
+    """
+    lo, hi = (dt.datetime.fromtimestamp(t) for t in (start - slack, end + slack))
+    buf, seen = b'', False
+    for chunk in chunks:
+        buf += chunk
+        out, i = [], 0
+        while True:
+            j = buf.find(b'DHAV', i)
+            if j < 0:
+                i = max(i, len(buf) - 3) if seen else i
+                break
+            i = j
+            if len(buf) - i < 24:
+                break
+            n = int.from_bytes(buf[i + 12:i + 16], 'little')
+            if not 32 <= n <= 8_000_000:
+                i += 4
+                continue
+            if len(buf) - i < n:
+                break
+            if buf[i + n - 8:i + n - 4] != b'dhav':
+                i += 4
+                continue
+            seen = True
+            t = _dav_time(buf[i + 16:i + 20])
+            if t and lo <= t <= hi:
+                out.append(buf[i:i + n])
+            i += n
+        if seen:
+            buf = buf[i:]
+        elif len(buf) > 4_000_000:
+            yield buf
+            yield from chunks
+            return
+        yield b''.join(out)
+    if not seen:
+        yield buf
+
+
 class AuthError(Exception):
     pass
 

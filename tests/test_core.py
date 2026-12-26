@@ -11,7 +11,7 @@ from unittest import mock
 import numpy as np
 
 from cctv_desktop import config as C
-from cctv_desktop import desktop_entry, detector, engine, i18n
+from cctv_desktop import desktop_entry, detector, engine, i18n, nvr
 from cctv_desktop.settings import needs_reload
 
 
@@ -88,6 +88,34 @@ class Detection(unittest.TestCase):
     def test_nms(self):
         boxes = np.array([[0, 0, 10, 10], [1, 1, 11, 11], [50, 50, 60, 60]], float)
         self.assertEqual(sorted(detector.nms(boxes, np.array([0.9, 0.8, 0.7]))), [0, 2])
+
+
+class DavFilter(unittest.TestCase):
+    """ไฟล์จาก NVR จริงเริ่มกลางเฟรม และมีภาพเก่าค้างอยู่ต้นไฟล์บันทึก"""
+
+    @staticmethod
+    def frame(ts, body):
+        t = time.localtime(ts)
+        d = (t.tm_year - 2000) << 26 | t.tm_mon << 22 | t.tm_mday << 17 | t.tm_hour << 12 | t.tm_min << 6 | t.tm_sec
+        n = 24 + len(body) + 8
+        return (b'DHAV' + bytes([0xfc, 0, 0, 0]) + bytes(4) + n.to_bytes(4, 'little') + d.to_bytes(4, 'little')
+                + bytes(4) + body + b'dhav' + n.to_bytes(4, 'little'))
+
+    def run_filter(self, data, t, n):
+        return b''.join(nvr.dav_frames(iter([data[i:i + n] for i in range(0, len(data), n)]), t, t + 60))
+
+    def test_keeps_only_whole_frames_of_the_requested_time(self):
+        t = time.time() - 3600
+        good = [self.frame(t + i, bytes([i]) * 50 + b'DHAV') for i in range(5)]   # มีคำว่า DHAV ในเนื้อเฟรมด้วย
+        old = self.frame(t - 40 * 86400, b'old')
+        data = b'\x01half a frame dhav' + old + good[0] + good[1] + b'junk' + old + b''.join(good[2:]) + good[0][:30]
+        for n in (1, 7, 64, 10000):
+            self.assertEqual(self.run_filter(data, t, n), b''.join(good), n)
+
+    def test_other_formats_pass_through(self):
+        data = bytes(range(256)) * 20000
+        for d in (data, data[:1000]):
+            self.assertEqual(self.run_filter(d, time.time(), 65536), d)
 
 
 class Store(unittest.TestCase):

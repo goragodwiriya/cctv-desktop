@@ -32,6 +32,7 @@ DB_PATH = DATA_DIR / 'events.db'
 SNAP_DIR = DATA_DIR / 'snaps'
 MODEL_DIR = DATA_DIR / 'models'
 TMP_DIR = DATA_DIR / 'tmp'
+MUTE_FILE = DATA_DIR / 'mute.json'   # ดู alerts.py
 CHANNELS_CACHE = DATA_DIR / 'channels.json'
 APP_DIR = pathlib.Path(__file__).resolve().parent.parent
 APP_ICON = 'cctv-desktop'   # ชื่อไอคอนในธีม (ติดตั้งโดย .deb หรือ install.sh)
@@ -57,7 +58,8 @@ DEFAULTS: dict = {
     # ทุกกล้องใส่ "detect": false เพื่อปิดการตรวจจับ และ "ignore": [[x1,y1,x2,y2], ...] (0–1) เพื่อไม่สนใจบางส่วนของภาพ
     'cameras': [],
     'channel_names': {},
-    # ตั้งค่ารายกล้อง (ใช้ได้ทั้งโหมดอัตโนมัติและกำหนดเอง) key = หมายเลขกล้อง: {"detect": true, "ignore": [[x1,y1,x2,y2]]}
+    # ตั้งค่ารายกล้อง (ใช้ได้ทั้งโหมดอัตโนมัติและกำหนดเอง) key = หมายเลขกล้อง:
+    # {"detect": true, "ignore": [[x1,y1,x2,y2]], "alert": [[x1,y1,x2,y2]]}  alert = แจ้งเตือนเฉพาะในกรอบ (นอกกรอบยังบันทึก)
     # GUI เขียนส่วนนี้ให้เมื่อวาดพื้นที่ไม่ตรวจ (คลิกขวาที่ภาพกล้อง)
     'camera_settings': {},
     'detection': {
@@ -78,10 +80,13 @@ DEFAULTS: dict = {
         'desktop': True,
         'telegram_bot_token': '',
         'telegram_chat_id': '',
+        'telegram_media': 'clip',    # clip = คลิปสั้นรอบเหตุการณ์ (ส่งช้ากว่าราว 10 วินาที) · photo = ภาพนิ่งทันที
         'kinds': ['person'],         # ประเภทเหตุการณ์ที่แจ้งเตือน (ชื่อคลาส หรือ motion)
         'cooldown': 60,              # วินาที: กล้องเดิมแจ้งซ้ำได้หลังจากนี้
         'camera_status': True,       # แจ้งเมื่อกล้องหลุด (นานเกิน offline_alert วินาที) และเมื่อกลับมา
         'offline_alert': 45,
+        # แจ้งเหตุการณ์เฉพาะช่วงนี้ (กล้องหลุดแจ้งเสมอ) · days: 0 = จันทร์ … 6 = อาทิตย์ นับจากเวลาเริ่ม
+        'schedule': {'enabled': False, 'from': '22:00', 'to': '06:00', 'days': [0, 1, 2, 3, 4, 5, 6]},
     },
     'live': {
         # ถอดรหัสด้วย GPU: Linux ลอง VAAPI ก่อน ไม่ได้ค่อยให้ mpv เลือกเอง · Windows mpv เลือก D3D11 เอง
@@ -148,6 +153,16 @@ def ensure_dirs() -> None:
         d.mkdir(parents=True, exist_ok=True)
 
 
+def clean_tmp(*patterns: str) -> None:
+    """ลบไฟล์ชั่วคราวที่ค้างจากการปิดแบบไม่ปกติ (เรียกตอนเริ่มโปรแกรม ก่อนสร้างไฟล์ใหม่)"""
+    for pat in patterns:
+        for p in TMP_DIR.glob(pat):
+            try:
+                p.unlink()
+            except OSError:   # Windows: ยังเปิดใช้อยู่
+                pass
+
+
 # ---------- รายชื่อกล้อง ----------
 
 def nvr_rtsp(cfg: dict, channel: int, subtype: int) -> str:
@@ -186,7 +201,7 @@ def write_channels_cache(channels: list[int], titles: dict[int, str]) -> None:
 
 
 def cameras(cfg: dict, discover: bool = False) -> list[dict]:
-    """คืนรายการกล้อง: {id, name, channel|None, main, sub, detect, ignore}
+    """คืนรายการกล้อง: {id, name, channel|None, main, sub, detect, ignore, alert}
 
     id = ลำดับ 1.. (โหมดอัตโนมัติใช้เลขช่อง NVR) · discover=True = ถาม NVR ใหม่ถ้ายังไม่มีแคช
     """
@@ -202,7 +217,8 @@ def cameras(cfg: dict, discover: bool = False) -> list[dict]:
                 sub = c.get('rtsp_sub') or main
             out.append({'id': i, 'name': c.get('name') or names.get(ch or 0) or tr('กล้อง {i}', i=i),
                         'channel': int(ch) if ch else None, 'main': main, 'sub': sub,
-                        'detect': c.get('detect', True), 'ignore': c.get('ignore') or []})
+                        'detect': c.get('detect', True), 'ignore': c.get('ignore') or [],
+                        'alert': c.get('alert') or []})
         return _apply_settings(cfg, out)
 
     cache = read_channels_cache()
@@ -218,7 +234,8 @@ def cameras(cfg: dict, discover: bool = False) -> list[dict]:
     titles = cache.get('titles') or {}
     for ch in chans:
         out.append({'id': ch, 'name': names.get(ch) or titles.get(str(ch)) or tr('กล้อง {ch}', ch=ch), 'channel': ch,
-                    'main': nvr_rtsp(cfg, ch, 0), 'sub': nvr_rtsp(cfg, ch, 1), 'detect': True, 'ignore': []})
+                    'main': nvr_rtsp(cfg, ch, 0), 'sub': nvr_rtsp(cfg, ch, 1), 'detect': True, 'ignore': [],
+                    'alert': []})
     return _apply_settings(cfg, out)
 
 
@@ -228,12 +245,14 @@ def _apply_settings(cfg: dict, cams: list[dict]) -> list[dict]:
         s = st.get(str(c['id'])) or {}
         if 'detect' in s:
             c['detect'] = bool(s['detect'])
-        if 'ignore' in s:
-            c['ignore'] = s['ignore'] or []
+        for k in ('ignore', 'alert'):
+            if k in s:
+                c[k] = s[k] or []
     return cams
 
 
 def public_cameras(cams: list[dict]) -> list[dict]:
     """รายชื่อกล้องแบบไม่มี URL (ส่งผ่าน socket)"""
-    return [{'id': c['id'], 'name': c['name'], 'channel': c['channel'], 'detect': c['detect'], 'ignore': c['ignore']}
+    return [{'id': c['id'], 'name': c['name'], 'channel': c['channel'], 'detect': c['detect'], 'ignore': c['ignore'],
+             'alert': c['alert']}
             for c in cams]

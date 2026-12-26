@@ -6,25 +6,28 @@ NVR ส่งได้เร็วราว 20 เท่าของเวลา
 from __future__ import annotations
 
 import datetime as dt
+import os
+import re
 import sqlite3
 import threading
 import time
 import uuid
 
-from PySide6.QtCore import QDate, QRectF, QTime, Qt, QTimer, Signal
+from PySide6.QtCore import QDate, QRectF, QStandardPaths, QTime, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter, QPen
-from PySide6.QtWidgets import (QComboBox, QDateEdit, QHBoxLayout, QLabel, QPushButton, QTimeEdit, QVBoxLayout,
-                               QWidget)
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDateEdit, QFileDialog, QHBoxLayout, QLabel, QMessageBox,
+                               QPushButton, QTimeEdit, QVBoxLayout, QWidget)
 
 from . import config as C
 from .i18n import tr
 from .labels import kind_label
-from .nvr import Nvr
+from .nvr import Nvr, dav_frames
 from .theme import heading, icon
 from .widgets import MpvView, local_to_pts, pts_to_local
 
 WINDOW_SEC = 30 * 60       # ดาวน์โหลดทีละ 30 นาที แล้วต่อช่วงถัดไปเองเมื่อเล่นใกล้จบ
 LEAD_SEC = 90
+MAX_EXPORT = 2 * 3600
 
 
 class Timeline(QWidget):
@@ -43,6 +46,7 @@ class Timeline(QWidget):
         self.segments: list = []
         self.events: list = []
         self.pos: float | None = None
+        self.marks: list = [None, None]   # ช่วงที่จะส่งออก
         self.loaded: tuple | None = None
         self.hover: float | None = None
 
@@ -75,6 +79,10 @@ class Timeline(QWidget):
         if self.loaded:
             x1, x2 = self.t_to_x(self.loaded[0]), self.t_to_x(self.loaded[1])
             p.fillRect(QRectF(x1, bar_y + bar_h - 4, max(1.0, x2 - x1), 4), QColor('#7fc8ff'))
+        a, b = self.marks
+        if a is not None or b is not None:
+            x1, x2 = self.t_to_x(b if a is None else a), self.t_to_x(a if b is None else b)
+            p.fillRect(QRectF(x1, bar_y, max(2.0, x2 - x1), bar_h), QColor(127, 211, 138, 110))
         for ev in self.events:
             x = self.t_to_x(ev['start'])
             if 0 <= x <= w:
@@ -142,9 +150,9 @@ class Download:
             r = Nvr(cfg).open_download(channel, self.start, self.end)
             with r, open(self.path, 'wb') as f:
                 last = 0.0
-                for chunk in r.iter_content(256 * 1024):
+                for chunk in dav_frames(r.iter_content(256 * 1024), self.start, self.end):
                     if self.cancelled:
-                        return
+                        break
                     f.write(chunk)
                     f.flush()
                     self.size += len(chunk)
@@ -174,6 +182,68 @@ class Download:
             pass
 
 
+class Export:
+    """ส่งออกช่วงเวลาเป็น MP4 ในเธรดแยก: ใช้ไฟล์ที่โหลดไว้แล้วถ้าครอบคลุม ไม่งั้นโหลดจาก NVR ใหม่
+
+    เขียนลง .part ก่อน แล้วค่อยเปลี่ยนชื่อ ไฟล์ปลายทางจึงไม่มีทางเป็นไฟล์ครึ่ง ๆ กลาง ๆ"""
+
+    def __init__(self, cfg, channel, t0, t1, dst, h264, source, on_progress, on_done):
+        self.cancelled = False
+        self._args = (cfg, channel, t0, t1, dst, h264, source)
+        self._on_progress, self._on_done = on_progress, on_done
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def _run(self):
+        from . import clip   # PyAV โหลดเฉพาะตอนใช้
+        cfg, channel, t0, t1, dst, h264, source = self._args
+        tmp = None
+        part = dst + '.part'
+        res = err = None
+        try:
+            if source is None:
+                source = tmp = str(C.TMP_DIR / f'export-{uuid.uuid4().hex[:8]}.dav')
+                self._download(cfg, channel, t0 - LEAD_SEC, min(time.time(), t1 + LEAD_SEC), tmp)
+            a, b = local_to_pts(t0), local_to_pts(t1)
+            last = 0.0
+
+            def tick(t):
+                nonlocal last
+                if time.monotonic() - last > 0.3:
+                    last = time.monotonic()
+                    self._on_progress(tr('กำลังเขียนไฟล์ {v:.0f}%', v=max(0, min(100, (t - a) / (b - a) * 100))))
+                return self.cancelled
+            res = tuple(pts_to_local(x) for x in clip.convert(source, part, a, b, h264, tick))
+            if self.cancelled:
+                raise clip.Cancelled
+            os.replace(part, dst)
+        except clip.Cancelled:
+            pass
+        except clip.NoVideo:
+            err = tr('NVR ไม่มีภาพในช่วงที่เลือก')
+        except Exception as e:  # noqa: BLE001
+            err = C.redact(str(e)) or type(e).__name__
+        for f in (part, tmp):
+            if f:
+                try:
+                    os.unlink(f)
+                except OSError:
+                    pass
+        self._on_done((res if not self.cancelled else None, err, dst))
+
+    def _download(self, cfg, channel, start, end, path):
+        from .clip import Cancelled
+        size, last = 0, 0.0
+        with Nvr(cfg).open_download(channel, start, end) as r, open(path, 'wb') as f:
+            for chunk in dav_frames(r.iter_content(256 * 1024), start, end):
+                if self.cancelled:
+                    raise Cancelled
+                f.write(chunk)
+                size += len(chunk)
+                if time.monotonic() - last > 0.3:
+                    last = time.monotonic()
+                    self._on_progress(tr('โหลดแล้ว {v:.0f} MB', v=size / 1e6))
+
+
 class PlaybackWindow(QWidget):
     _sig = Signal(str, object)
 
@@ -184,6 +254,7 @@ class PlaybackWindow(QWidget):
         self.cfg = cfg
         self.cams = [c for c in cams if c.get('channel')]
         self.dl: Download | None = None
+        self.export: Export | None = None
         self.target: float | None = None
         self._sig.connect(self._on_sig, Qt.QueuedConnection)
 
@@ -245,6 +316,7 @@ class PlaybackWindow(QWidget):
         lay.addWidget(self.view, 1)
         lay.addWidget(self.timeline)
         lay.addLayout(ctl)
+        lay.addLayout(self._export_row())
 
         self.cam_box.currentIndexChanged.connect(self.refresh_day)
         self.date.dateChanged.connect(self.refresh_day)
@@ -253,6 +325,96 @@ class PlaybackWindow(QWidget):
         self.tick = QTimer(self, interval=1000, timeout=self._tick)
         self.tick.start()
         self.refresh_day()
+
+    # ----- ส่งออก MP4
+
+    def _export_row(self) -> QHBoxLayout:
+        row = QHBoxLayout()
+        row.addWidget(QLabel(tr('ส่งออกวิดีโอ')))
+        self.mark_btns = []
+        for i, (text, tip) in enumerate(((tr('ตั้งจุดเริ่ม'), tr('ใช้เวลาที่กำลังเล่นเป็นจุดเริ่ม')),
+                                         (tr('ตั้งจุดจบ'), tr('ใช้เวลาที่กำลังเล่นเป็นจุดจบ')))):
+            b = QPushButton(text)
+            b.setToolTip(tip)
+            b.clicked.connect(lambda _=False, i=i: self.set_mark(i, self.timeline.pos))
+            self.mark_btns.append(b)
+            row.addWidget(b)
+        self.range_label = QLabel()
+        row.addWidget(self.range_label)
+        self.h264 = QCheckBox(tr('แปลงให้เปิดได้ทุกเครื่อง (H.264 ช้ากว่า)'))
+        self.h264.setToolTip(tr('ไม่ติ๊ก = คัดลอกภาพเดิม เร็วและไม่เสียคุณภาพ แต่กล้อง H.265 อาจเปิดไม่ได้ในบางโปรแกรม'))
+        row.addWidget(self.h264)
+        self.export_btn = QPushButton(icon('save'), '')
+        self.export_btn.clicked.connect(self.toggle_export)
+        row.addWidget(self.export_btn)
+        self.export_info = QLabel('')
+        self.export_info.setObjectName('muted')
+        row.addWidget(self.export_info, 1)
+        self._export_ui()
+        return row
+
+    def set_mark(self, i: int, ts: float | None):
+        if ts is None:
+            return
+        m = self.timeline.marks
+        m[i] = ts
+        if None not in m and m[1] <= m[0]:   # ตั้งสลับกัน → เริ่มเลือกใหม่จากจุดนี้
+            m[1 - i] = None
+        self.timeline.update()
+        self._export_ui()
+
+    def _export_ui(self):
+        a, b = self.timeline.marks
+        txt = [dt.datetime.fromtimestamp(t).strftime('%H:%M:%S') if t is not None else '--:--:--' for t in (a, b)]
+        self.range_label.setText(' – '.join(txt) + (tr('  ({dur} วิ)', dur=round(b - a)) if None not in (a, b) else ''))
+        self.export_btn.setText(tr('ยกเลิก') if self.export else tr('ส่งออก MP4…'))
+        self.export_btn.setEnabled(bool(self.export) or None not in (a, b))
+
+    def toggle_export(self):
+        if self.export:
+            self.export.cancelled = True
+            self.export_info.setText(tr('กำลังยกเลิก…'))
+            return
+        cam = self.cam()
+        a, b = self.timeline.marks
+        if not cam or None in (a, b):
+            return
+        if b - a > MAX_EXPORT:
+            QMessageBox.warning(self, tr('ส่งออกวิดีโอ'), tr('เลือกช่วงได้ไม่เกิน 2 ชั่วโมงต่อครั้ง'))
+            return
+        folder = os.path.join(QStandardPaths.writableLocation(QStandardPaths.MoviesLocation), 'cctv')
+        os.makedirs(folder, exist_ok=True)
+        name = re.sub(r'[\\/:*?"<>|]', '_', cam['name'])
+        name = f"{name}-{dt.datetime.fromtimestamp(a).strftime('%Y%m%d-%H%M%S')}.mp4"
+        dst, _ = QFileDialog.getSaveFileName(self, tr('ส่งออกวิดีโอ'), os.path.join(folder, name), 'MP4 (*.mp4)')
+        if dst:
+            self.start_export(cam, a, b, dst if dst.lower().endswith('.mp4') else dst + '.mp4')
+
+    def start_export(self, cam, a, b, dst):
+        d = self.dl
+        have = (d and d.done and not d.error and not d.cancelled and d.cam_id == cam['id']
+                and d.start + LEAD_SEC <= a and b <= d.end - LEAD_SEC)   # NVR ปัดเวลาได้ราว 1 นาทีทั้งหัวและท้าย
+        self.want = (a, b)
+        self.export = Export(self.cfg, cam['channel'], a, b, dst, self.h264.isChecked(), str(d.path) if have else None,
+                             on_progress=lambda t: self._sig.emit('export', t),
+                             on_done=lambda r: self._sig.emit('exported', r))
+        self.export_info.setText(tr('กำลังเตรียม…'))
+        self._export_ui()
+
+    def _exported(self, res, err, dst):
+        self.export = None
+        self._export_ui()
+        if err:
+            self.export_info.setText('')
+            QMessageBox.warning(self, tr('ส่งออกไม่สำเร็จ'), err)
+        elif res is None:
+            self.export_info.setText(tr('ยกเลิกแล้ว'))
+        else:
+            msg = tr('บันทึกแล้ว: {path}', path=dst)
+            if res[0] > self.want[0] + 3 or res[1] < self.want[1] - 3:   # NVR ไม่มีภาพบางช่วง
+                msg += tr(' · มีภาพเฉพาะ {v} – {v2}', v=dt.datetime.fromtimestamp(res[0]).strftime('%H:%M:%S'),
+                          v2=dt.datetime.fromtimestamp(res[1]).strftime('%H:%M:%S'))
+            self.export_info.setText(msg)
 
     # ----- ข้อมูล
 
@@ -272,6 +434,8 @@ class PlaybackWindow(QWidget):
         day = dt.date(d.year(), d.month(), d.day())
         day0 = dt.datetime.combine(day, dt.time()).timestamp()
         self.timeline.set_day(day0)
+        self.timeline.marks = [None, None]   # เปลี่ยนกล้องหรือวันแล้ว ช่วงเดิมใช้ไม่ได้
+        self._export_ui()
         self.timeline.segments = []
         self.timeline.events = self._events(cam['id'], day0, day0 + 86400)
         self.info.setText(tr('กำลังค้นภาพบันทึก…'))
@@ -368,6 +532,11 @@ class PlaybackWindow(QWidget):
                 total = sum(e - s for s, e in segs)
                 self.info.setText(tr('มีภาพบันทึก {v:.1f} ชม.', v=total / 3600) if segs else tr('วันนี้ไม่มีภาพบันทึก'))
                 self.timeline.update()
+        elif kind == 'export':
+            if self.export and not self.export.cancelled:
+                self.export_info.setText(val)
+        elif kind == 'exported':
+            self._exported(*val)
         elif kind == 'info':
             self.info.setText(val)
         elif kind == 'ready':
@@ -426,6 +595,13 @@ class PlaybackWindow(QWidget):
         save_screenshot(self, self.view, cam['name'] if cam else 'cctv', ts)
 
     def closeEvent(self, e):
+        if self.export:
+            if e.spontaneous() and QMessageBox.question(self, tr('ส่งออกวิดีโอ'), tr('กำลังส่งออกวิดีโออยู่ ปิดแล้วยกเลิกเลยไหม?')) \
+                    != QMessageBox.Yes:
+                e.ignore()
+                return
+            if self.export:   # อาจเสร็จไปแล้วระหว่างที่ถาม
+                self.export.cancelled = True
         if self.dl:
             self.dl.cancel()
         self.view.shutdown()

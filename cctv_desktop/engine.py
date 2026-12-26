@@ -21,13 +21,14 @@ import sqlite3
 import subprocess
 import threading
 import time
+import uuid
 
 import av
 import numpy as np
 from PIL import Image, ImageDraw
 
 from . import config as C
-from . import i18n, models
+from . import alerts, clip, i18n, models
 from .detector import Detector
 from .i18n import tr
 from .labels import kind_label
@@ -38,6 +39,8 @@ log = logging.getLogger('cctv.engine')
 MOTION_W, MOTION_H = 160, 120
 MOTION_FPS = 5
 MOTION_HOLD = 3.0          # วินาทีหลังความเคลื่อนไหวสุดท้ายที่ยังตรวจ AI ต่อ
+CLIP_BEFORE, CLIP_AFTER = 5.0, 7.0   # คลิปแจ้งเตือน: วินาทีก่อน/หลังเจอ
+CLIP_KEEP = 30.0           # เก็บวิดีโอล่าสุดในหน่วยความจำกี่วินาที (เผื่อกล้องที่ keyframe ห่าง)
 OFFLINE_AFTER = 15.0       # ไม่มีภาพเกินนี้ = กล้องหลุด
 
 
@@ -182,12 +185,34 @@ class Notifier:
                             ('notify-telegram', self.telegram_q, self._telegram)):
             threading.Thread(target=self._run, args=(q, fn), name=name, daemon=True).start()
 
-    def send(self, title, body, image=None, urgent=False, cam=None):
-        for q in (self.desktop_q, self.telegram_q):
-            try:
-                q.put_nowait((title, body, image, urgent, cam))
-            except queue.Full:
-                pass
+    @property
+    def wants_clip(self) -> bool:
+        n = self.cfg
+        return bool(n.get('telegram_media') == 'clip' and n.get('telegram_bot_token') and n.get('telegram_chat_id'))
+
+    def send(self, title, body, image=None, urgent=False, cam=None, record=None):
+        """record(cb): ขอคลิปจากกล้อง แล้วเรียก cb(path | None) เมื่อเสร็จ — เดสก์ท็อปไม่รอคลิป"""
+        if alerts.muted_until():
+            return
+        item = (title, body, image, urgent, cam)
+        self._put(self.desktop_q, item)
+        if record and self.wants_clip:
+            record(lambda path: self._put(self.telegram_q, (*item, path)))
+        else:
+            self._put(self.telegram_q, item)
+
+    @staticmethod
+    def _put(q, item):
+        try:
+            q.put_nowait(item)
+        except queue.Full:
+            pass
+
+    def drain(self, timeout: float):
+        """รอให้ข้อความ Telegram ที่ค้างอยู่ส่งเสร็จ (ก่อน engine ปิดหรือเริ่มใหม่)"""
+        end = time.monotonic() + timeout
+        while self.telegram_q.unfinished_tasks and time.monotonic() < end:
+            time.sleep(0.05)
 
     def _run(self, q, fn):
         while True:
@@ -196,6 +221,8 @@ class Notifier:
                 fn(*item)
             except Exception as e:  # noqa: BLE001 — พลาดครั้งเดียวต้องไม่ทำให้เธรดตาย
                 log.warning('%s: %s', threading.current_thread().name, C.redact(str(e)))
+            finally:
+                q.task_done()
 
     def _clickable(self) -> bool:
         """notify-send 0.7.10+ มี --action (กดแจ้งเตือนแล้วรู้ผล)"""
@@ -237,7 +264,14 @@ class Notifier:
             except OSError as e:
                 log.warning('เปิดกล้องจากแจ้งเตือนไม่ได้: %s', e)
 
-    def _telegram(self, title, body, image, urgent, cam):
+    def _telegram(self, title, body, image, urgent, cam, video=None):
+        try:
+            self._send_telegram(f'{title}\n{body}', image, video)
+        finally:
+            if video:
+                _unlink(video)
+
+    def _send_telegram(self, text, image, video):
         token = (self.cfg.get('telegram_bot_token') or '').strip()
         chat = str(self.cfg.get('telegram_chat_id') or '').strip()
         if not (token and chat):
@@ -245,14 +279,49 @@ class Notifier:
         import requests
         base = f'https://api.telegram.org/bot{token}/'
         try:
+            if video and self._send_clip(base, chat, text, video):
+                return
             if image and os.path.exists(image):
                 with open(image, 'rb') as f:
-                    requests.post(base + 'sendPhoto', data={'chat_id': chat, 'caption': f'{title}\n{body}'},
-                                  files={'photo': f}, timeout=20)
+                    r = requests.post(base + 'sendPhoto', data={'chat_id': chat, 'caption': text},
+                                      files={'photo': f}, timeout=20)
             else:
-                requests.post(base + 'sendMessage', data={'chat_id': chat, 'text': f'{title}\n{body}'}, timeout=15)
+                r = requests.post(base + 'sendMessage', data={'chat_id': chat, 'text': text}, timeout=15)
+            if not r.ok:
+                log.warning('telegram: HTTP %s', r.status_code)
         except requests.RequestException as e:
             log.warning('telegram: %s', str(e).replace(token, '***'))
+
+    @staticmethod
+    def _send_clip(base, chat, text, video) -> bool:
+        """False = ใช้คลิปไม่ได้ ให้ส่งภาพนิ่งแทน (เน็ตล่มจะโยน RequestException ออกไป)"""
+        import requests
+        h264 = None
+        try:
+            if clip.video_codec(video) != 'h264':   # Telegram หลายเครื่องเล่น H.265 ไม่ได้
+                h264 = video + '.h264.mp4'
+                clip.convert(video, h264, h264=True)
+            with open(h264 or video, 'rb') as f:
+                r = requests.post(base + 'sendVideo', files={'video': ('clip.mp4', f, 'video/mp4')}, timeout=60,
+                                  data={'chat_id': chat, 'caption': text, 'supports_streaming': 'true'})
+            if not r.ok:
+                log.warning('telegram sendVideo: HTTP %s', r.status_code)
+            return r.ok
+        except requests.RequestException:
+            raise
+        except (OSError, ValueError, av.FFmpegError) as e:
+            log.warning('clip: %s', e)
+            return False
+        finally:
+            if h264:
+                _unlink(h264)
+
+
+def _unlink(path: str):
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
 
 
 def open_camera(cam_id: int):
@@ -270,15 +339,26 @@ def open_camera(cam_id: int):
 # ---------------------------------------------------------------- ตรวจความเคลื่อนไหว
 
 class Motion:
-    def __init__(self, threshold: float, min_area: float, ignore: list):
+    def __init__(self, threshold: float, min_area: float, ignore: list, alert: list | None = None):
         self.threshold = threshold
         self.min_area = min_area
         self.bg = None
-        self.allowed = np.ones((MOTION_H, MOTION_W), bool)
-        for x1, y1, x2, y2 in ignore or []:
-            self.allowed[int(y1 * MOTION_H):int(np.ceil(y2 * MOTION_H)), int(x1 * MOTION_W):int(np.ceil(x2 * MOTION_W))] = False
-        self.streak = 0
+        self.allowed = ~self._mask(ignore)
+        self.alert = self._mask(alert) & self.allowed if alert else None   # กรอบ "แจ้งเฉพาะในนี้"
+        self.streak = self.alert_streak = 0
         self.level = 0.0
+
+    @staticmethod
+    def _mask(zones) -> np.ndarray:
+        m = np.zeros((MOTION_H, MOTION_W), bool)
+        for x1, y1, x2, y2 in zones or []:
+            m[int(y1 * MOTION_H):int(np.ceil(y2 * MOTION_H)), int(x1 * MOTION_W):int(np.ceil(x2 * MOTION_W))] = True
+        return m
+
+    @property
+    def in_alert(self) -> bool:
+        """มีความเคลื่อนไหวในกรอบแจ้งเตือน (ไม่ได้ตั้งกรอบ = ทั้งภาพ)"""
+        return self.alert is None or self.alert_streak >= 2
 
     def feed(self, gray: np.ndarray) -> bool:
         g = gray.astype(np.float32)
@@ -290,10 +370,13 @@ class Motion:
         self.level = frac
         if frac > 0.5:            # แสงเปลี่ยนทั้งภาพ (เปิด/ปิด IR, ไฟ) → เริ่มพื้นหลังใหม่
             self.bg = g
-            self.streak = 0
+            self.streak = self.alert_streak = 0
             return False
         self.bg += (g - self.bg) * 0.08
         self.streak = self.streak + 1 if frac >= self.min_area else 0
+        if self.alert is not None:
+            hit = (changed & self.alert).sum() >= max(1.0, self.min_area * self.alert.sum())
+            self.alert_streak = self.alert_streak + 1 if hit else 0
         return self.streak >= 2   # ต้องเปลี่ยน 2 ภาพติดกัน กันสัญญาณรบกวน
 
 
@@ -307,7 +390,7 @@ def th_duration(sec: float) -> str:
 
 
 def in_zones(box, zones) -> bool:
-    """จุดกึ่งกลางขอบล่างของกล่อง (ตำแหน่งเท้า) อยู่ในพื้นที่ที่ไม่ต้องตรวจหรือไม่"""
+    """จุดกึ่งกลางขอบล่างของกล่อง (ตำแหน่งเท้า) อยู่ในกรอบใดกรอบหนึ่งหรือไม่"""
     fx, fy = (box[0] + box[2]) / 2, box[3]
     return any(x1 <= fx <= x2 and y1 <= fy <= y2 for x1, y1, x2, y2 in zones)
 
@@ -320,7 +403,8 @@ class CameraWorker(threading.Thread):
         self.engine = engine
         self.cam = cam
         d = engine.cfg['detection']
-        self.motion = Motion(float(d['motion_threshold']), float(d['motion_min_area']), cam.get('ignore'))
+        self.motion = Motion(float(d['motion_threshold']), float(d['motion_min_area']), cam.get('ignore'),
+                             cam.get('alert'))
         self.detect_on = bool(d['enabled'] and cam.get('detect', True))
         self.always = d.get('mode') == 'always'
         self.detect_interval = 1.0 / max(0.5, float(d['detect_fps']))
@@ -331,6 +415,37 @@ class CameraWorker(threading.Thread):
         self.fails = 0
         self.stop = threading.Event()
         self.container = None
+        self.recent: collections.deque[tuple] = collections.deque()    # (เวลา, แพ็กเก็ต) ล่าสุด ใช้ตัดคลิป
+        self.clips: collections.deque[tuple] = collections.deque()     # (เวลาที่เจอ, callback)
+
+    def record(self, done):
+        """ตัดคลิปรอบเวลานี้ แล้วเรียก done(path | None) จากเธรดกล้อง"""
+        self.clips.append((time.monotonic(), done))
+
+    def _finish_clips(self, stream, everything=False):
+        while self.clips and (everything or time.monotonic() - self.clips[0][0] >= CLIP_AFTER):
+            t, done = self.clips.popleft()
+            path = None
+            try:
+                items = list(self.recent)
+                keys = [i for i, (_, p) in enumerate(items) if p.is_keyframe]
+                if stream is not None and keys:
+                    start = max((i for i in keys if items[i][0] <= t - CLIP_BEFORE), default=keys[0])
+                    path = str(C.TMP_DIR / f'clip-{uuid.uuid4().hex[:8]}.mp4')
+                    clip.remux(path, stream, [p for _, p in items[start:]])
+            except Exception as e:  # noqa: BLE001 — ไม่มีคลิปก็ยังต้องแจ้งเตือน (ภาพนิ่งแทน)
+                log.warning('cam%s clip: %s', self.cam['id'], C.redact(str(e)))
+                if path:
+                    _unlink(path)
+                    path = None
+            done(path)
+
+    def _keep(self, packet, now: float):
+        if packet.dts is None and packet.pts is None:
+            return
+        self.recent.append((now, packet))
+        while self.recent[0][0] < now - CLIP_KEEP:
+            self.recent.popleft()
 
     def run(self):
         while not self.stop.is_set():
@@ -342,6 +457,9 @@ class CameraWorker(threading.Thread):
                 if self.fails in (1, 3) or self.fails % 20 == 0:
                     log.warning('cam%s: %s', self.cam['id'], C.redact(str(e)))
             finally:
+                # สตรีมหลุด/กำลังหยุด: ส่งคลิปเท่าที่มี (ต้องทำก่อนปิดสตรีม)
+                self._finish_clips(self.container.streams.video[0] if self.container and self.recent else None, True)
+                self.recent.clear()
                 self._close()
             if time.monotonic() - self.last_frame > OFFLINE_AFTER and self.fails >= 2:
                 self._set_online(False)
@@ -360,27 +478,37 @@ class CameraWorker(threading.Thread):
         self.container = av.open(self.cam['sub'], options=opts, timeout=(10, 10))
         stream = self.container.streams.video[0]
         stream.thread_type = 'AUTO'
-        next_motion = next_detect = 0.0
-        for frame in self.container.decode(stream):
-            if self.stop.is_set():
-                return
-            now = time.monotonic()
-            self.last_frame = now
-            if self.online is not True:
-                self._set_online(True)
-            if now >= next_motion:
-                next_motion = now + 1.0 / MOTION_FPS
-                gray = frame.reformat(width=MOTION_W, height=MOTION_H, format='gray').to_ndarray()
-                moving = self.motion.feed(gray)
-                if moving:
-                    self.last_motion = now
-                active = now - self.last_motion < MOTION_HOLD
-                if active != self.moving:
-                    self.moving = active
-                    self.engine.on_motion(self.cam, active, frame if active else None)
-            if self.detect_on and now >= next_detect and (self.always or now - self.last_motion < MOTION_HOLD):
-                next_detect = now + self.detect_interval
-                self.engine.hub.submit(self.cam['id'], frame, time.time())
+        self.next_motion = self.next_detect = 0.0
+        keep = self.engine.notifier.wants_clip
+        for packet in self.container.demux(stream):
+            if keep:
+                self._keep(packet, time.monotonic())
+                self._finish_clips(stream)
+            for frame in packet.decode():
+                if self.stop.is_set():
+                    return
+                self._frame(frame)
+
+    def _frame(self, frame):
+        now = time.monotonic()
+        self.last_frame = now
+        if self.online is not True:
+            self._set_online(True)
+        if now >= self.next_motion:
+            self.next_motion = now + 1.0 / MOTION_FPS
+            gray = frame.reformat(width=MOTION_W, height=MOTION_H, format='gray').to_ndarray()
+            moving = self.motion.feed(gray)
+            if moving:
+                self.last_motion = now
+            active = now - self.last_motion < MOTION_HOLD
+            if active != self.moving:
+                self.moving = active
+                self.engine.on_motion(self.cam, active, frame if active else None)
+            if moving and self.motion.in_alert:
+                self.engine.on_motion_alert(self.cam, frame)
+        if self.detect_on and now >= self.next_detect and (self.always or now - self.last_motion < MOTION_HOLD):
+            self.next_detect = now + self.detect_interval
+            self.engine.hub.submit(self.cam['id'], frame, time.time())
 
     def _set_online(self, on: bool):
         if self.online is on:
@@ -438,6 +566,8 @@ class EventState:
         self.motion_id = None
         self.motion_last = 0.0
         self.last_notify = 0.0
+        self.alerted = False           # เหตุการณ์ที่เปิดอยู่แจ้งเตือนไปแล้ว
+        self.motion_alerted = False
         self.offline_since: float | None = None
         self.offline_notified = 0.0
 
@@ -471,6 +601,7 @@ class Engine:
                 log.error('ไม่พบโมเดล %s — ปิดการตรวจจับ AI (ยังตรวจความเคลื่อนไหวได้)', model)
         self.restart = False
         self.workers = [CameraWorker(self, c) for c in self.cams]
+        self.worker_by_id = {w.cam['id']: w for w in self.workers}
         for w in self.workers:
             if self.hub is None:
                 w.detect_on = False
@@ -511,11 +642,21 @@ class Engine:
                 if st.motion_id is None:
                     snap = self._save_snap(cam, frame, [], 'motion', now)
                     st.motion_id = self.store.add(cam['id'], 'motion', now, None, snap, [])
+                    st.motion_alerted = False
                     self._emit_event(st.motion_id)
-                    self._maybe_notify(cam, st, 'motion', snap, None)
             elif st.motion_id is not None:
                 self.store.update(st.motion_id, end=now)
                 # ปิดจริงตอน tick() เมื่อเงียบเกิน event_gap
+
+    def on_motion_alert(self, cam, frame):
+        """ความเคลื่อนไหวในกรอบแจ้งเตือน: แจ้งครั้งแรกของเหตุการณ์ (อาจเริ่มนอกกรอบแล้วค่อยเข้ามา)"""
+        st = self.states[cam['id']]
+        with self.lock:
+            if st.motion_id is None or st.motion_alerted:
+                return
+            st.motion_alerted = True
+            if self._may_notify(st, 'motion'):
+                self._notify(cam, st, 'motion', self._save_snap(cam, frame, [], 'motion', time.time()), None)
 
     def on_detections(self, cam_id, ts, dets, frame):
         cam = self.cam_by_id[cam_id]
@@ -538,7 +679,11 @@ class Engine:
                 st.snap = self._save_snap(cam, frame, dets, st.kind, ts)
                 st.event_id = self.store.add(cam_id, st.kind, ts, st.best, st.snap, dets)
                 self._emit_event(st.event_id)
-                self._maybe_notify(cam, st, st.kind, st.snap, st.best)
+                st.alerted = False
+                if not cam.get('alert'):
+                    st.alerted = True
+                    if self._may_notify(st, st.kind):
+                        self._notify(cam, st, st.kind, st.snap, st.best)
             else:
                 fields = {'end': ts}
                 if top['score'] > st.best + 0.03:   # เก็บภาพที่ชัดที่สุดของเหตุการณ์
@@ -546,17 +691,24 @@ class Engine:
                     self._save_snap(cam, frame, dets, st.kind, ts, path=st.snap)
                     fields.update(score=st.best, boxes=dets)
                 self.store.update(st.event_id, **fields)
+            if not st.alerted:   # มีกรอบแจ้งเตือน: รอจนสิ่งที่ต้องแจ้งเข้ามาในกรอบ
+                d = next((d for d in dets if d['label'] in (self.cfg['notify'].get('kinds') or [])
+                          and in_zones(d['box'], cam['alert'])), None)
+                if d:
+                    st.alerted = True
+                    if self._may_notify(st, d['label']):
+                        self._notify(cam, st, d['label'], self._save_snap(cam, frame, dets, d['label'], ts), d['score'])
 
-    def _maybe_notify(self, cam, st, kind, snap, score):
+    def _may_notify(self, st, kind) -> bool:
         n = self.cfg['notify']
-        if kind not in (n.get('kinds') or []):
-            return
-        now = time.time()
-        if now - st.last_notify < float(n.get('cooldown', 60)):
-            return
-        st.last_notify = now
+        return (kind in (n.get('kinds') or []) and time.time() - st.last_notify >= float(n.get('cooldown', 60))
+                and alerts.in_schedule(n.get('schedule'), dt.datetime.now()) and not alerts.muted_until())
+
+    def _notify(self, cam, st, kind, snap, score):
+        st.last_notify = time.time()
         body = dt.datetime.now().strftime('%H:%M:%S') + (tr(' · มั่นใจ {v:.0f}%', v=score * 100) if score else '')
-        self.notifier.send(tr('พบ{v} — {name}', v=kind_label(kind), name=cam['name']), body, snap, urgent=kind == 'person', cam=cam['id'])
+        self.notifier.send(tr('พบ{v} — {name}', v=kind_label(kind), name=cam['name']), body, snap, urgent=kind == 'person', cam=cam['id'],
+                           record=self.worker_by_id[cam['id']].record)
 
     def _emit_event(self, eid):
         ev = self.store.get(eid)
@@ -611,6 +763,7 @@ class Engine:
 
     def run(self, should_stop=lambda: False):
         """should_stop: ถามทุกวินาทีว่ามีคำสั่งหยุดจากภายนอกไหม (Windows ไม่มี SIGTERM)"""
+        C.clean_tmp('clip-*.mp4')
         self.ipc.start()
         if self.hub:
             self.hub.start()
@@ -647,6 +800,7 @@ class Engine:
             w.join(max(0.0, deadline - time.monotonic()))
         self.tick()
         self.ipc.close()
+        self.notifier.drain(8)
 
 
 def main(guard=None):

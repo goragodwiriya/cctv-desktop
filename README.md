@@ -16,9 +16,9 @@ A Linux and Windows desktop app for Dahua NVRs — low-latency live view, on-dev
 - **Low-latency live view**, hardware-decoded on the GPU (libmpv; VAAPI on Linux, Direct3D 11 on Windows). The grid uses the SD sub-stream, a single camera switches to the HD main stream automatically.
 - **Person, vehicle and animal detection** with YOLOX on ONNX Runtime, running locally (no cloud). AI runs only while there is motion, to save CPU.
 - **Event list** with snapshots; double-click an event to play the NVR recording of that moment.
-- **Alerts** on the desktop and via Telegram (with the snapshot), plus camera offline/online alerts.
-- **Ignore zones** per camera (a street, a swaying tree, …).
-- **Playback** of NVR recordings with a zoomable timeline.
+- **Alerts** on the desktop and via Telegram (with a short clip or a snapshot), plus camera offline/online alerts. Set the hours and days for alerts, or mute them for a while.
+- **Zones** per camera: ignore an area (a street, a swaying tree, …), or alert only inside one.
+- **Playback** of NVR recordings with a zoomable timeline, and export of a time range to MP4.
 - **Everything is configurable in the app** — no config files to edit. One click opens the NVR's web interface.
 - Click a desktop alert to open that camera. Closing the window keeps the app in the system tray, so it reopens instantly (`Ctrl+Q` quits; can be turned off in settings).
 - Pop-out windows per camera, always-on-top, full screen, remembers the last view, single instance.
@@ -93,7 +93,9 @@ cctv-desktop --settings
 | Full screen | `F11` |
 | Always on top | 📌 toolbar button or `Ctrl+T` |
 | Pop-out window | Right-click a camera |
-| Ignore zones | Right-click a camera, then drag rectangles |
+| Ignore zones / alert-only zones | Right-click a camera, choose the zone type, then drag rectangles |
+| Mute alerts for a while | 🔔 toolbar button or the tray menu |
+| Export MP4 | Playback window: set start, set end, Export |
 | Play the recording of an event | Double-click the event |
 | Open the NVR web interface | 🌐 toolbar button (also in the dock icon's right-click menu) |
 | Settings | ⚙ toolbar button or `Ctrl+,` |

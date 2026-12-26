@@ -143,6 +143,7 @@ class MpvView(QWidget):
         self.boxes: list = []
         self.boxes_ts = 0.0
         self.zones: list = []
+        self.alert_zones: list = []
         self._evt.connect(self._on_evt, Qt.QueuedConnection)
         self.mpv.event_callback('end-file')(
             lambda e: self._evt.emit('end', (e.data.reason, e.data.playlist_entry_id)))
@@ -218,8 +219,8 @@ class MpvView(QWidget):
         self.redraw()
         self._clear.start()
 
-    def set_zones(self, zones: list):
-        self.zones = zones or []
+    def set_zones(self, zones: list, alert: list = ()):
+        self.zones, self.alert_zones = zones or [], alert or []
         self.redraw()
 
     def _clear_boxes(self):
@@ -248,6 +249,8 @@ class MpvView(QWidget):
         if vw > 0 and vh > 0:
             for x1, y1, x2, y2 in self.zones:
                 ev.append(self._rect(ml + x1 * vw, mt + y1 * vh, ml + x2 * vw, mt + y2 * vh, '808080', 2, fill='C0'))
+            for x1, y1, x2, y2 in self.alert_zones:
+                ev.append(self._rect(ml + x1 * vw, mt + y1 * vh, ml + x2 * vw, mt + y2 * vh, '8AD37F', 2))
             for b in self.boxes:
                 x1, y1, x2, y2 = b['box']
                 color = COLOR.get(b['label'], COLOR['default'])

@@ -3,6 +3,12 @@
 ## 1.4.0 — unreleased
 
 - Windows 10 (1809 or later) and Windows 11: live view, detection in the background, alerts that open the camera when clicked, tray, always on top and playback, with a per-user installer that needs no administrator rights.
+- Telegram alerts send a short clip (about 5 s before to 7 s after) instead of a photo. It arrives about 10 seconds later than a photo did; choose "Photo" in Settings → Alerts to keep the old behaviour. If no clip can be made, the photo is sent.
+- Alert schedule (for example only at night, on chosen days), and muting alerts for a while from the toolbar or the tray menu. Events are still recorded.
+- "Alert only inside this box" zones per camera, next to the existing ignore zones.
+- Export a time range from the playback window to MP4, with sound; optionally converted to H.264 so it opens anywhere.
+- Fix: temporary playback files could be left on disk; they are now removed, including old ones at the next start.
+- Fix: recordings that begin at the start of an NVR file could fail to play, because the NVR also sends stale footage left on its disk.
 - Installer and tests run on GitHub Actions for every change.
 
 ## 1.3.0 — 2026-12-26

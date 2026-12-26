@@ -126,7 +126,7 @@ EN = {
     'ขยายเต็มพื้นที่': 'Enlarge',
     'เปิดหน้าต่างแยก': 'Open in its own window',
     'ย้อนดูกล้องนี้': 'Play back this camera',
-    'ตั้งพื้นที่ไม่ตรวจจับ…': 'Set ignore zones…',
+    'ตั้งพื้นที่ตรวจจับและแจ้งเตือน…': 'Set detection and alert zones…',
     'สตรีม: {v}': 'Stream: {v}',
     'ตรวจจับ: ทำงาน': 'Detection: running',
     'ตรวจจับ: ปิด (ดูกล้องอย่างเดียว)': 'Detection: off (live view only)',
@@ -146,14 +146,16 @@ EN = {
     'กล้องวงจรปิดยังทำงานอยู่': 'CCTV Desktop is still running',
     'คลิกไอคอนนี้เพื่อเปิดอีกครั้ง · คลิกขวาเพื่อออก': 'Click this icon to reopen · right-click to quit',
 
-    # พื้นที่ไม่ตรวจจับ
-    'พื้นที่ไม่ตรวจจับ — {name}': 'Ignore zones — {name}',
+    # พื้นที่ตรวจจับและแจ้งเตือน
+    'พื้นที่ตรวจจับและแจ้งเตือน — {name}': 'Detection and alert zones — {name}',
+    'ไม่ตรวจจับในกรอบนี้ (เช่นถนน ต้นไม้ไหว)': 'Ignore everything in this box (a street, a swaying tree)',
+    'แจ้งเตือนเฉพาะในกรอบนี้ (นอกกรอบยังบันทึกเหตุการณ์ แต่ไม่แจ้ง)':
+        'Alert only inside this box (events outside are still recorded, without an alert)',
+    'เลือกชนิดกรอบ แล้วลากเมาส์บนภาพ · คลิกขวาในกรอบชนิดที่เลือกเพื่อลบ · คน/วัตถุนับจากตำแหน่ง "เท้า"':
+        'Choose a box type, then drag on the picture · right-click a box of that type to delete it · '
+        'people/objects are placed by their feet',
     'ตรวจจับคน/ความเคลื่อนไหวในกล้องนี้': 'Detect people/motion on this camera',
     'ล้างทั้งหมด': 'Clear all',
-    'ลากเมาส์เพื่อกำหนดพื้นที่ที่ไม่ต้องตรวจ (เช่นถนน ต้นไม้ไหว) · คลิกขวาในกรอบเพื่อลบ\n'
-    'คน/วัตถุที่ "เท้า" อยู่ในกรอบจะไม่ถูกนับ และความเคลื่อนไหวในกรอบจะไม่ถูกนับ':
-        'Drag to mark areas to ignore (a street, a swaying tree) · right-click a box to delete it\n'
-        'People/objects whose feet are inside a box, and motion inside it, are not counted',
     'บันทึกพื้นที่แล้ว': 'Zones saved',
     ' (มีผลเมื่อเปิดการตรวจจับ)': ' (takes effect when detection is on)',
 
@@ -245,7 +247,7 @@ EN = {
     'ค้นหากล้องจาก NVR': 'Find cameras on the NVR',
     'เพิ่ม': 'Add',
     'ลบ': 'Remove',
-    'ปล่อยชื่อว่าง = ใช้ชื่อจาก NVR · พื้นที่ไม่ตรวจจับตั้งได้โดยคลิกขวาที่ภาพกล้องในหน้าต่างหลัก\n'
+    'ปล่อยชื่อว่าง = ใช้ชื่อจาก NVR · พื้นที่ตรวจจับและแจ้งเตือนตั้งได้โดยคลิกขวาที่ภาพกล้องในหน้าต่างหลัก\n'
     'กล้องที่ต่อตรงใส่ช่อง NVR เป็น 0 แล้วกรอก RTSP เช่น rtsp://user:pass@192.168.1.50/stream1':
         'Leave the name empty to use the NVR name · set ignore zones by right-clicking a camera in the main window\n'
         'For a direct camera set the NVR channel to 0 and enter its RTSP address, '
@@ -298,7 +300,50 @@ EN = {
     'เว้นระยะแจ้งซ้ำ': 'Time between alerts',
     'แจ้งเมื่อกล้องหลุด และเมื่อกลับมา': 'Alert when a camera goes offline and when it returns',
     'ถือว่าหลุดเมื่อขาดเกิน': 'Count as offline after',
-    '<b>Telegram</b> (ส่งภาพเหตุการณ์ไปที่แชต)': '<b>Telegram</b> (sends the event snapshot to a chat)',
+    '<b>Telegram</b> (ส่งเหตุการณ์ไปที่แชต)': '<b>Telegram</b> (send events to a chat)',
+    'ส่งเป็น': 'Send as',
+    'คลิปสั้น ~12 วินาที (ถึงช้ากว่าภาพนิ่งราว 10 วินาที)': 'Short clip, ~12 s (arrives about 10 s later than a photo)',
+    'ภาพนิ่ง (ทันที)': 'Photo (immediately)',
+    'แจ้งเฉพาะช่วงเวลา': 'Alert only at these times',
+    'ถึง': 'to',
+    'จ.': 'Mon', 'อ.': 'Tue', 'พ.': 'Wed', 'พฤ.': 'Thu', 'ศ.': 'Fri', 'ส.': 'Sat', 'อา.': 'Sun',
+    'ช่วงข้ามคืนนับวันตามเวลาเริ่ม · นอกช่วงนี้ยังบันทึกเหตุการณ์ และยังแจ้งเมื่อกล้องหลุด':
+        'An overnight period belongs to the day it starts · outside it, events are still recorded and '
+        'camera offline alerts are still sent',
+    'เลือกวันที่ให้แจ้งเตือนอย่างน้อย 1 วัน': 'Choose at least one day for alerts',
+
+    # ปิดเสียงชั่วคราว
+    'แจ้งเตือน: เปิด': 'Alerts: on',
+    'แจ้งเตือน: ปิดเสียงอยู่': 'Alerts: muted',
+    'แจ้งเตือน: ปิดเสียงถึง {v}': 'Alerts: muted until {v}',
+    'เปิดแจ้งเตือนอีกครั้ง': 'Turn alerts back on',
+    'ปิดเสียง 30 นาที': 'Mute for 30 minutes',
+    'ปิดเสียง 1 ชั่วโมง': 'Mute for 1 hour',
+    'ปิดเสียง 4 ชั่วโมง': 'Mute for 4 hours',
+    'ปิดเสียงถึง 7 โมงเช้า': 'Mute until 7 a.m.',
+    'ปิดเสียงจนกว่าจะเปิดเอง': 'Mute until turned back on',
+    'ปิดเสียงแจ้งเตือนชั่วคราว ทั้งบนเดสก์ท็อปและ Telegram (ยังบันทึกเหตุการณ์ตามปกติ)':
+        'Mute desktop and Telegram alerts for a while (events are still recorded)',
+
+    # ส่งออก MP4
+    'ส่งออกวิดีโอ': 'Export video',
+    'ตั้งจุดเริ่ม': 'Set start',
+    'ตั้งจุดจบ': 'Set end',
+    'ใช้เวลาที่กำลังเล่นเป็นจุดเริ่ม': 'Start at the current playback time',
+    'ใช้เวลาที่กำลังเล่นเป็นจุดจบ': 'End at the current playback time',
+    'แปลงให้เปิดได้ทุกเครื่อง (H.264 ช้ากว่า)': 'Convert so it opens anywhere (H.264, slower)',
+    'ไม่ติ๊ก = คัดลอกภาพเดิม เร็วและไม่เสียคุณภาพ แต่กล้อง H.265 อาจเปิดไม่ได้ในบางโปรแกรม':
+        'Unticked = copy the original video: fast and lossless, but H.265 cameras may not open in some players',
+    'ส่งออก MP4…': 'Export MP4…',
+    'กำลังเตรียม…': 'Preparing…',
+    'กำลังเขียนไฟล์ {v:.0f}%': 'Writing the file {v:.0f}%',
+    'กำลังยกเลิก…': 'Cancelling…',
+    'NVR ไม่มีภาพในช่วงที่เลือก': 'The NVR has no footage in this range',
+    'ส่งออกไม่สำเร็จ': 'Export failed',
+    'บันทึกแล้ว: {path}': 'Saved: {path}',
+    ' · มีภาพเฉพาะ {v} – {v2}': ' · footage only from {v} to {v2}',
+    'เลือกช่วงได้ไม่เกิน 2 ชั่วโมงต่อครั้ง': 'Choose at most 2 hours at a time',
+    'กำลังส่งออกวิดีโออยู่ ปิดแล้วยกเลิกเลยไหม?': 'A video is being exported. Close and cancel it?',
     'จาก @BotFather เช่น 123456:ABC-…': 'From @BotFather, e.g. 123456:ABC-…',
     'ดึง Chat ID': 'Get Chat ID',
     'ส่งข้อความอะไรก็ได้หาบอทก่อน แล้วกดปุ่มนี้': 'Send your bot any message first, then press this',
@@ -324,7 +369,7 @@ EN = {
     'หน่วงต่ำ (ภาพสดทันใจ แต่อาจกระตุกเมื่อเครือข่ายไม่นิ่ง)':
         'Low latency (immediate picture, but may stutter on an unstable network)',
     'แสดงกรอบตรวจจับบนภาพสด': 'Show detection boxes on live view',
-    'แสดงพื้นที่ไม่ตรวจจับบนภาพสดตลอดเวลา': 'Always show ignore zones on live view',
+    'แสดงกรอบไม่ตรวจจับ/กรอบแจ้งเตือนบนภาพสดตลอดเวลา': 'Always show ignore and alert zones on live view',
     'หน้าต่างแยกของกล้องอยู่บนสุดเป็นค่าเริ่มต้น': 'Separate camera windows start always on top',
     'ปิดหน้าต่างหลักแล้วย่อลง tray (เปิดกลับได้ทันที · ออกจากโปรแกรมที่เมนูไอคอน หรือ Ctrl+Q)':
         'Closing the main window keeps the app in the tray (reopens instantly · quit from the icon menu or Ctrl+Q)',

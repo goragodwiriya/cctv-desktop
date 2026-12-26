@@ -9,12 +9,12 @@ import copy
 import os
 import threading
 
-from PySide6.QtCore import QObject, Qt, QUrl, Signal
+from PySide6.QtCore import QObject, Qt, QTime, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox,
                                QDoubleSpinBox, QFormLayout, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
                                QMessageBox, QPushButton, QRadioButton, QScrollArea, QSpinBox, QTableWidget, QTableWidgetItem,
-                               QTabWidget, QVBoxLayout, QWidget)
+                               QTabWidget, QTimeEdit, QVBoxLayout, QWidget)
 
 from . import __version__, models
 from . import config as C
@@ -27,6 +27,8 @@ MODELS = [('yolox_nano', N_('nano — เร็วที่สุด แม่�
 CLASSES = ['person', 'car', 'motorcycle', 'bicycle', 'truck', 'bus', 'dog', 'cat', 'bird']
 HWDEC = ['auto-safe', 'd3d11va', 'no'] if C.WINDOWS else ['vaapi,auto-safe', 'auto-safe', 'no']
 QUALITIES = [(N_('SD (sub-stream ประหยัด)'), 'sd'), ('HD (main stream)', 'hd')]
+
+DAYS = [N_('จ.'), N_('อ.'), N_('พ.'), N_('พฤ.'), N_('ศ.'), N_('ส.'), N_('อา.')]
 
 THAI = 'ไทย'   # ชื่อภาษา ไม่ต้องแปล
 
@@ -304,7 +306,7 @@ class SettingsDialog(QDialog):
         self.cam_status_lbl = QLabel('')
         btns.addWidget(self.cam_status_lbl, 1)
         lay.addLayout(btns)
-        note = QLabel(tr('ปล่อยชื่อว่าง = ใช้ชื่อจาก NVR · พื้นที่ไม่ตรวจจับตั้งได้โดยคลิกขวาที่ภาพกล้องในหน้าต่างหลัก\n'
+        note = QLabel(tr('ปล่อยชื่อว่าง = ใช้ชื่อจาก NVR · พื้นที่ตรวจจับและแจ้งเตือนตั้งได้โดยคลิกขวาที่ภาพกล้องในหน้าต่างหลัก\n'
                       'กล้องที่ต่อตรงใส่ช่อง NVR เป็น 0 แล้วกรอก RTSP เช่น rtsp://user:pass@192.168.1.50/stream1'))
         note.setObjectName('muted')
         lay.addWidget(note)
@@ -536,12 +538,34 @@ class SettingsDialog(QDialog):
         self.cooldown = _spin(0, 3600, n.get('cooldown', 60), tr(' วินาที'))
         self.cooldown.setToolTip(tr('กล้องเดิมแจ้งซ้ำได้หลังจากนี้'))
         f.addRow(tr('เว้นระยะแจ้งซ้ำ'), self.cooldown)
+        s = {**C.DEFAULTS['notify']['schedule'], **(n.get('schedule') or {})}
+        self.sch_on = QCheckBox(tr('แจ้งเฉพาะช่วงเวลา'))
+        self.sch_on.setChecked(bool(s['enabled']))
+        self.sch_from, self.sch_to = (QTimeEdit(QTime.fromString(str(s[k]), 'HH:mm')) for k in ('from', 'to'))
+        self.sch_days = []
+        row = QHBoxLayout()
+        row.addWidget(self.sch_from)
+        row.addWidget(QLabel(tr('ถึง')))
+        row.addWidget(self.sch_to)
+        for i, name in enumerate(DAYS):
+            cb = QCheckBox(tr(name))
+            cb.setChecked(i in s['days'])
+            self.sch_days.append(cb)
+            row.addWidget(cb)
+        row.addStretch(1)
+        for x in (self.sch_from, self.sch_to, *self.sch_days):
+            if isinstance(x, QTimeEdit):
+                x.setDisplayFormat('HH:mm')
+            x.setEnabled(self.sch_on.isChecked())
+            x.setToolTip(tr('ช่วงข้ามคืนนับวันตามเวลาเริ่ม · นอกช่วงนี้ยังบันทึกเหตุการณ์ และยังแจ้งเมื่อกล้องหลุด'))
+            self.sch_on.toggled.connect(x.setEnabled)
+        f.addRow(self.sch_on, row)
         self.cam_status = QCheckBox(tr('แจ้งเมื่อกล้องหลุด และเมื่อกลับมา'))
         self.cam_status.setChecked(bool(n.get('camera_status', True)))
         f.addRow(self.cam_status)
         self.offline = _spin(10, 3600, n.get('offline_alert', 45), tr(' วินาที'))
         f.addRow(tr('ถือว่าหลุดเมื่อขาดเกิน'), self.offline)
-        f.addRow(QLabel(tr('<b>Telegram</b> (ส่งภาพเหตุการณ์ไปที่แชต)')))
+        f.addRow(QLabel(tr('<b>Telegram</b> (ส่งเหตุการณ์ไปที่แชต)')))
         self.tg_token = _secret(n.get('telegram_bot_token') or '')
         self.tg_token.edit.setPlaceholderText(tr('จาก @BotFather เช่น 123456:ABC-…'))
         f.addRow('Bot token', self.tg_token)
@@ -553,6 +577,9 @@ class SettingsDialog(QDialog):
         row.addWidget(self.tg_chat, 1)
         row.addWidget(get_id)
         f.addRow('Chat ID', row)
+        self.tg_media = _combo([(tr('คลิปสั้น ~12 วินาที (ถึงช้ากว่าภาพนิ่งราว 10 วินาที)'), 'clip'), (tr('ภาพนิ่ง (ทันที)'), 'photo')],
+                               n.get('telegram_media', 'clip'))
+        f.addRow(tr('ส่งเป็น'), self.tg_media)
         test = QPushButton(tr('ส่งข้อความทดสอบ'))
         test.clicked.connect(self._tg_test)
         self.tg_status = QLabel('')
@@ -628,7 +655,7 @@ class SettingsDialog(QDialog):
         self.show_boxes = QCheckBox(tr('แสดงกรอบตรวจจับบนภาพสด'))
         self.show_boxes.setChecked(bool(lv.get('show_boxes', True)))
         f.addRow(self.show_boxes)
-        self.show_zones = QCheckBox(tr('แสดงพื้นที่ไม่ตรวจจับบนภาพสดตลอดเวลา'))
+        self.show_zones = QCheckBox(tr('แสดงกรอบไม่ตรวจจับ/กรอบแจ้งเตือนบนภาพสดตลอดเวลา'))
         self.show_zones.setChecked(bool(lv.get('show_zones', False)))
         f.addRow(self.show_zones)
         self.pop_top = QCheckBox(tr('หน้าต่างแยกของกล้องอยู่บนสุดเป็นค่าเริ่มต้น'))
@@ -702,7 +729,14 @@ class SettingsDialog(QDialog):
         cfg['retention_days'] = self.retention.value()
         cfg['language'] = self.lang.currentData()
 
+        days = [i for i, cb in enumerate(self.sch_days) if cb.isChecked()]
+        if self.sch_on.isChecked() and not days:
+            QMessageBox.warning(self, tr('ยังไม่ได้เลือก'), tr('เลือกวันที่ให้แจ้งเตือนอย่างน้อย 1 วัน'))
+            return None
         cfg['notify'].update({
+            'telegram_media': self.tg_media.currentData(),
+            'schedule': {'enabled': self.sch_on.isChecked(), 'from': self.sch_from.time().toString('HH:mm'),
+                         'to': self.sch_to.time().toString('HH:mm'), 'days': days},
             'desktop': self.n_desktop.isChecked(),
             'kinds': [k for k, cb in self.kind_boxes.items() if cb.isChecked()] + self.kinds_extra,
             'cooldown': self.cooldown.value(), 'camera_status': self.cam_status.isChecked(),
