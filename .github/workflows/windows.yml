@@ -8,10 +8,11 @@ on:
 permissions:
   contents: read
 
+# สองงานไม่ขึ้นต่อกัน จึงรันพร้อมกัน · ใช้ตัวติดตั้งได้เมื่อผ่านทั้งคู่
 jobs:
-  windows:
+  tests:
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 20
     env:
       PYTHONUTF8: '1'
       GITHUB_TOKEN: ${{ github.token }}
@@ -30,7 +31,20 @@ jobs:
           cp -r tests build/windows/app/
           cd build/windows/app
           PYTHONDONTWRITEBYTECODE=1 python/python.exe -W ignore::DeprecationWarning -m unittest discover -v -s tests -t .
-          rm -rf tests
+
+  installer:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      PYTHONUTF8: '1'
+      GITHUB_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+
+      - name: Build the app folder
+        run: uv run --no-project --python 3.12 --with pillow packaging/build_windows.py
 
       - name: Build the installer
         shell: pwsh

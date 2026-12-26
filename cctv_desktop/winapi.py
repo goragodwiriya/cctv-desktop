@@ -56,7 +56,8 @@ def spawn(cmd: list[str]) -> None:
 
 def log_to_file(name: str) -> None:
     """pythonw ไม่มี stdout/stderr → เขียนลงไฟล์ใน DATA_DIR (เริ่มไฟล์ใหม่เมื่อเกิน 1 MB)"""
-    if sys.stderr is not None:
+    # ดูจากชื่อโปรแกรมด้วย: engine ที่หน้าต่างเปิดให้จะได้ stderr ที่ชี้ไป NUL ไม่ใช่ None
+    if sys.stderr is not None and pathlib.Path(sys.executable).stem.lower() != 'pythonw':
         return
     C.ensure_dirs()
     path = C.DATA_DIR / f'{name}.log'
