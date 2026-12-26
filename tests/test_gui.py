@@ -1,4 +1,5 @@
 """หน้าต่างจริงบนจอเสมือน: ย่อลง tray, เปิดกลับ, อยู่บนสุด, เปลี่ยนภาษา, ออกจากโปรแกรม"""
+import ctypes
 import os
 import subprocess
 import sys
@@ -15,6 +16,7 @@ from PySide6.QtWidgets import QApplication, QDialog, QSystemTrayIcon
 
 from cctv_desktop import config as C
 from cctv_desktop import engine, gui, i18n
+from cctv_desktop.widgets import MpvView, pts_to_local
 
 VIDEO = os.path.join(os.environ['TMPDIR'], 'cam.mp4')
 _mpv_init = mpv.MPV.__init__
@@ -29,8 +31,8 @@ def setUpModule():
                 c.mux(p)
         for p in s.encode():
             c.mux(p)
-    # จอเสมือนไม่มี GPU
-    mpv.MPV.__init__ = lambda self, *a, **o: _mpv_init(self, *a, **{**o, 'vo': 'x11'})
+    if not C.WINDOWS:   # จอเสมือนไม่มี GPU (Windows มีตัวจำลอง D3D11 ในระบบ)
+        mpv.MPV.__init__ = lambda self, *a, **o: _mpv_init(self, *a, **{**o, 'vo': 'x11'})
     QSystemTrayIcon.isSystemTrayAvailable = staticmethod(lambda: True)
     global app
     app = QApplication.instance() or QApplication(['test'])
@@ -49,15 +51,25 @@ def pump(cond=None, timeout=10.0):
     return cond is None
 
 
+def is_above(w) -> bool:
+    if C.WINDOWS:
+        return bool(ctypes.windll.user32.GetWindowLongW(int(w.winId()), -20) & 0x8)   # WS_EX_TOPMOST
+    return '_NET_WM_STATE_ABOVE' in xprop(int(w.winId()), '_NET_WM_STATE')
+
+
 def xprop(wid, name):
     return subprocess.run(['xprop', '-id', str(wid), name], capture_output=True, text=True).stdout
 
 
 def x_window_exists(wid) -> bool:
+    if C.WINDOWS:
+        return bool(ctypes.windll.user32.IsWindow(wid))
     return subprocess.run(['xwininfo', '-id', str(wid)], capture_output=True).returncode == 0
 
 
 def have_wm() -> bool:
+    if C.WINDOWS:
+        return True
     return 'window id' in subprocess.run(['xprop', '-root', '_NET_SUPPORTING_WM_CHECK'], capture_output=True, text=True).stdout
 
 
@@ -67,10 +79,10 @@ class GuiTest(unittest.TestCase):
     def setUp(self):
         C.save({'cameras': [{'name': 'one', 'rtsp': VIDEO}, {'name': 'two', 'rtsp': VIDEO}], 'language': 'th',
                 'live': {'hwdec': 'no', 'low_latency': False}})
-        p = mock.patch.object(gui, 'systemctl', return_value=1)   # ห้ามแตะ service จริง
-        p.start()
+        p = mock.patch.object(gui, 'service')   # ห้ามแตะ service จริง
+        p.start().enabled.return_value = False
         self.addCleanup(p.stop)
-        st = gui.QSettings('cctv-desktop', 'gui')
+        st = gui.settings_store()
         st.clear()
         st.setValue('detect/mode', 'off')
         for k, v in self.settings.items():
@@ -146,22 +158,19 @@ class OnTop(GuiTest):
     """1.2.0: เปิด "อยู่บนสุด" ไว้ แล้วเปิดกลับจาก tray ภาพหายถาวร"""
     settings = {'main/on_top': True}
 
-    def above(self, w):
-        return '_NET_WM_STATE_ABOVE' in xprop(int(w.winId()), '_NET_WM_STATE')
-
     def test_reopen_shows_video(self):
         self.check_reopen()
 
     @unittest.skipUnless(have_wm(), 'ไม่มี window manager')
     def test_window_manager_state(self):
         w = self.ctl.win
-        self.assertTrue(pump(lambda: self.above(w), 3))
+        self.assertTrue(pump(lambda: is_above(w), 3))
         w.close()
         pump(timeout=0.3)
         self.ctl.show_main()
-        self.assertTrue(pump(lambda: self.above(w), 3), 'ต้องอยู่บนสุดเหมือนเดิมหลังเปิดจาก tray')
+        self.assertTrue(pump(lambda: is_above(w), 3), 'ต้องอยู่บนสุดเหมือนเดิมหลังเปิดจาก tray')
         w.top_act.setChecked(False)
-        self.assertTrue(pump(lambda: not self.above(w), 3))
+        self.assertTrue(pump(lambda: not is_above(w), 3))
 
 
 class Views(GuiTest):
@@ -202,6 +211,19 @@ class Views(GuiTest):
         self.assertTrue(pump(self.playing))
 
 
+class PlaybackFile(unittest.TestCase):
+    def test_growing_file_plays(self):
+        """ย้อนดูเล่นไฟล์ที่ยังดาวน์โหลดไม่จบผ่าน appending://"""
+        view = MpvView(live=False, hwdec='no')
+        self.addCleanup(view.shutdown)
+        view.show()
+        view.play('appending://' + VIDEO)
+        self.assertTrue(pump(lambda: view.playing))
+
+    def test_time_before_1970(self):
+        self.assertEqual(pts_to_local(0.0) < 946684800, True)
+
+
 class Quit(unittest.TestCase):
     """โปรเซสต้องจบจริง ทั้งตอนหน้าต่างเปิดอยู่และตอนอยู่ใน tray"""
 
@@ -210,7 +232,7 @@ class Quit(unittest.TestCase):
         t.setUpModule()
         from PySide6.QtCore import QTimer
         t.C.save({'cameras': [{'name': 'one', 'rtsp': t.VIDEO}], 'live': {'hwdec': 'no'}})
-        t.gui.systemctl = lambda *a, **k: 1
+        t.gui.service = t.mock.Mock(**{'enabled.return_value': False})
         ctl = t.gui.App(t.app); ctl.handle(t.gui.parse_args([]))
         if sys.argv[1] == 'tray': QTimer.singleShot(1000, ctl.win.close)
         QTimer.singleShot(2000, ctl.quit)

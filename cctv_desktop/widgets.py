@@ -5,6 +5,7 @@ import calendar
 import ctypes
 import json
 import locale
+import os
 import time
 
 from PySide6.QtCore import QObject, QPoint, Qt, QTimer, Signal
@@ -17,6 +18,8 @@ from .i18n import N_, tr
 from .labels import kind_label
 
 locale.setlocale(locale.LC_NUMERIC, 'C')   # libmpv ต้องการ LC_NUMERIC=C (Qt ตั้ง locale ตามระบบ)
+if C.WINDOWS:   # libmpv-2.dll อยู่ในโฟลเดอร์โปรแกรม
+    os.environ['PATH'] = str(C.APP_DIR) + os.pathsep + os.environ.get('PATH', '')
 import mpv  # noqa: E402
 
 COLOR = {'person': '3C3CFF', 'motion': '00C8FF', 'default': '40FF40'}   # ASS ใช้ BGR
@@ -29,7 +32,10 @@ def local_to_pts(ts: float) -> float:
 
 
 def pts_to_local(pts: float) -> float:
-    return time.mktime(time.gmtime(pts)) + (pts % 1)
+    try:
+        return time.mktime(time.gmtime(pts)) + (pts % 1)
+    except (OverflowError, OSError, ValueError):   # Windows ไม่รับเวลาก่อนปี 1970 (ไฟล์ที่ยังไม่มีเวลาจริง)
+        return 0.0
 
 
 class _XClientMessage(ctypes.Structure):
@@ -73,7 +79,11 @@ def set_on_top(w: QWidget, on: bool) -> None:
     w._pending_on_top = on
     if w.windowHandle() is not None and w.isVisible():
         try:
-            _x11_set_above(int(w.winId()), on)
+            if C.WINDOWS:
+                from .winapi import set_above
+                set_above(int(w.winId()), on)
+            else:
+                _x11_set_above(int(w.winId()), on)
         except OSError:
             pass
         w._pending_on_top = None
@@ -301,7 +311,7 @@ class EngineClient(QObject):
     def _try(self):
         if self.sock.state() == QLocalSocket.UnconnectedState:
             self.buf = b''
-            self.sock.connectToServer(str(C.SOCKET_PATH))
+            self.sock.connectToServer(C.ENGINE_SERVER)
 
     def close(self):
         self.timer.stop()

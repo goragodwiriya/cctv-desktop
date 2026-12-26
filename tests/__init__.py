@@ -6,6 +6,7 @@ import atexit
 import locale
 import os
 import shutil
+import sys
 import tempfile
 
 ROOT = tempfile.mkdtemp(prefix='cctv-test-')
@@ -15,5 +16,6 @@ for var, name in (('XDG_CONFIG_HOME', 'config'), ('XDG_DATA_HOME', 'data'), ('XD
     os.makedirs(os.environ[var], mode=0o700)
 tempfile.tempdir = None
 os.environ['DBUS_SESSION_BUS_ADDRESS'] = 'disabled:'   # ไม่ให้ไอคอน tray ไปโผล่ในแผงจริง
-os.environ['QT_QPA_PLATFORM'] = 'xcb'
+if sys.platform != 'win32':
+    os.environ['QT_QPA_PLATFORM'] = 'xcb'
 locale.setlocale(locale.LC_NUMERIC, 'C')

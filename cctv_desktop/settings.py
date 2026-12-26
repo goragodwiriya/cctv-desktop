@@ -25,7 +25,7 @@ from .theme import heading, icon
 MODELS = [('yolox_nano', N_('nano — เร็วที่สุด แม่นน้อยที่สุด')), ('yolox_tiny', N_('tiny — เร็ว (~23 ms/ภาพ)')),
           ('yolox_s', N_('s — สมดุล (~90–140 ms/ภาพ)')), ('yolox_m', N_('m — แม่นที่สุด ช้าที่สุด (~220 ms/ภาพ)'))]
 CLASSES = ['person', 'car', 'motorcycle', 'bicycle', 'truck', 'bus', 'dog', 'cat', 'bird']
-HWDEC = ['vaapi,auto-safe', 'auto-safe', 'no']
+HWDEC = ['auto-safe', 'd3d11va', 'no'] if C.WINDOWS else ['vaapi,auto-safe', 'auto-safe', 'no']
 QUALITIES = [(N_('SD (sub-stream ประหยัด)'), 'sd'), ('HD (main stream)', 'hd')]
 
 THAI = 'ไทย'   # ชื่อภาษา ไม่ต้องแปล
@@ -619,7 +619,8 @@ class SettingsDialog(QDialog):
         self.single_q = _combo([(tr(t), q) for t, q in QUALITIES], lv.get('single_quality', 'hd'))
         f.addRow(tr('คุณภาพเมื่อดูกล้องเดียว'), self.single_q)
         self.hwdec = _combo([(h, h) for h in HWDEC], lv.get('hwdec', HWDEC[0]), editable=True)
-        self.hwdec.setToolTip(tr('vaapi,auto-safe = ถอดรหัสด้วย GPU · no = ใช้ CPU (ถ้าภาพเพี้ยนหรือดำ)'))
+        self.hwdec.setToolTip(tr('auto-safe = ถอดรหัสด้วย GPU · no = ใช้ CPU (ถ้าภาพเพี้ยนหรือดำ)') if C.WINDOWS else
+                              tr('vaapi,auto-safe = ถอดรหัสด้วย GPU · no = ใช้ CPU (ถ้าภาพเพี้ยนหรือดำ)'))
         f.addRow(tr('ถอดรหัสวิดีโอ (hwdec)'), self.hwdec)
         self.low_lat = QCheckBox(tr('หน่วงต่ำ (ภาพสดทันใจ แต่อาจกระตุกเมื่อเครือข่ายไม่นิ่ง)'))
         self.low_lat.setChecked(bool(lv.get('low_latency', True)))

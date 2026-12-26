@@ -19,7 +19,6 @@ import signal
 import socket
 import sqlite3
 import subprocess
-import tempfile
 import threading
 import time
 
@@ -32,6 +31,7 @@ from . import i18n, models
 from .detector import Detector
 from .i18n import tr
 from .labels import kind_label
+from .single import send_to_gui
 
 log = logging.getLogger('cctv.engine')
 
@@ -100,16 +100,31 @@ class Broadcaster:
         self.clients: dict[socket.socket, queue.Queue] = {}
         self.lock = threading.Lock()
 
-    def start(self):
+    def _listen(self):
+        if C.WINDOWS:
+            from .winapi import PipeServer
+            return PipeServer(self.path)
         try:
             os.unlink(self.path)
         except FileNotFoundError:
             pass
-        self.srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self.srv.bind(self.path)
+        srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        srv.bind(self.path)
         os.chmod(self.path, 0o600)
-        self.srv.listen(8)
+        srv.listen(8)
+        return srv
+
+    def start(self):
+        self.srv = self._listen()
         threading.Thread(target=self._accept, name='ipc-accept', daemon=True).start()
+
+    def close(self):
+        if not C.WINDOWS:
+            try:
+                os.unlink(self.path)
+            except FileNotFoundError:
+                pass
+        self.srv.close()
 
     def _accept(self):
         while True:
@@ -190,6 +205,10 @@ class Notifier:
         return self.can_click
 
     def _desktop(self, title, body, image, urgent, cam):
+        if C.WINDOWS and self.cfg.get('desktop'):
+            from .winapi import toast
+            toast(title, body, image, cam)
+            return
         if not (self.cfg.get('desktop') and shutil.which('notify-send')):
             return
         cmd = ['notify-send', '-a', tr('กล้องวงจรปิด'), '-i', image or C.APP_ICON, '-u', 'critical' if urgent else 'normal']
@@ -239,15 +258,8 @@ class Notifier:
 def open_camera(cam_id: int):
     """เปิดกล้องในหน้าต่างหลัก: GUI เปิดอยู่ (รวมถึงย่ออยู่ใน tray) ส่งคำสั่งให้เลย ไม่งั้นเปิดโปรแกรมใหม่"""
     argv = ['--cam', str(cam_id)]
-    try:
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
-            s.settimeout(1)
-            s.connect(os.path.join(tempfile.gettempdir(), f'cctv-desktop-{os.getuid()}'))   # QLocalServer ของ GUI
-            s.sendall((json.dumps(argv) + '\n').encode())
-            s.recv(1)   # รอ GUI ปิดการเชื่อมต่อ = รับคำสั่งแล้ว
+    if send_to_gui(argv):
         return
-    except OSError:
-        pass
     cmd = [str(C.APP_DIR / 'bin' / 'cctv-desktop'), *argv]
     if shutil.which('systemd-run'):   # แยกออกจาก cgroup ของ service: หยุด engine แล้วหน้าต่างต้องไม่ปิดตาม
         cmd = ['systemd-run', '--user', '--scope', '--collect', '--quiet', *cmd]
@@ -442,7 +454,7 @@ class Engine:
         self.states = {c['id']: EventState() for c in self.cams}
         self.status: dict[int, dict] = {c['id']: {'online': None, 'motion': False} for c in self.cams}
         self.lock = threading.Lock()
-        self.ipc = Broadcaster(C.SOCKET_PATH, self._hello)
+        self.ipc = Broadcaster(C.ENGINE_SERVER, self._hello)
         d = self.cfg['detection']
         model = C.MODEL_DIR / f"{d['model']}.onnx"
         self.hub = None
@@ -597,7 +609,8 @@ class Engine:
                     self.notifier.send(tr('{name}: ขาดการเชื่อมต่อ', name=cam['name']),
                                        tr('ตั้งแต่ {v:%H:%M:%S}', v=dt.datetime.fromtimestamp(st.offline_since)), urgent=True, cam=cam_id)
 
-    def run(self):
+    def run(self, should_stop=lambda: False):
+        """should_stop: ถามทุกวินาทีว่ามีคำสั่งหยุดจากภายนอกไหม (Windows ไม่มี SIGTERM)"""
         self.ipc.start()
         if self.hub:
             self.hub.start()
@@ -611,7 +624,7 @@ class Engine:
         last_purge = 0.0
         last_stats = time.time()
         cfg_mtime = C.config_mtime()
-        while not stop.wait(1.0):
+        while not stop.wait(1.0) and not should_stop():
             self.tick()
             if C.config_mtime() != cfg_mtime:
                 log.info('config changed — restarting')
@@ -633,22 +646,34 @@ class Engine:
         for w in self.workers:
             w.join(max(0.0, deadline - time.monotonic()))
         self.tick()
-        try:
-            os.unlink(C.SOCKET_PATH)
-        except FileNotFoundError:
-            pass
-        self.ipc.srv.close()
+        self.ipc.close()
 
 
 def main():
     import faulthandler
     faulthandler.enable()                                   # segfault → พิมพ์ stack ลง journal
-    faulthandler.register(signal.SIGUSR1, all_threads=True)  # kill -USR1 <pid> → ดูว่าเธรดไหนค้าง
+    if not C.WINDOWS:
+        faulthandler.register(signal.SIGUSR1, all_threads=True)  # kill -USR1 <pid> → ดูว่าเธรดไหนค้าง
     logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(name)s: %(message)s')
     # ห้ามใช้ av.logging.set_level(): มันส่ง log ของ FFmpeg ผ่าน Python callback ที่ต้องขอ GIL จากเธรด native
     # → deadlock ทั้งโปรเซส (ทดสอบแล้วค้างตอนหยุด engine จน systemd ต้อง SIGKILL) · ตั้งระดับฝั่ง FFmpeg ตรง ๆ แทน
     av.logging.set_libav_level(av.logging.ERROR)
+    guard = None
+    if C.WINDOWS:
+        from . import winapi
+        guard = winapi.EngineGuard()
+        if not guard.acquire():
+            log.info('engine is already running')
+            return
     eng = Engine()
+    if guard:
+        winapi.register()
+        eng.run(guard.stopping)
+        logging.shutdown()
+        if eng.restart:   # execv บน Windows คืนการควบคุมก่อนโปรเซสใหม่พร้อม จึงปล่อยสิทธิ์แล้วเปิดตัวใหม่เอง
+            guard.release()
+            winapi.spawn(winapi.command('engine'))
+        os._exit(0)
     eng.run()
     logging.shutdown()
     if eng.restart:   # config เปลี่ยน → เริ่มโปรเซสใหม่ทั้งหมด (ไม่ทิ้งเธรด/โมเดลเก่าค้าง)

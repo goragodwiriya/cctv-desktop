@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import locale
 import os
+import sys
 
 LANGUAGES = ('th', 'en')
 _lang = 'th'
@@ -14,6 +15,9 @@ _lang = 'th'
 
 def system_language() -> str:
     """ภาษาของระบบ: ไทย → th นอกนั้น en"""
+    if sys.platform == 'win32':
+        import ctypes
+        return 'th' if ctypes.windll.kernel32.GetUserDefaultUILanguage() & 0x3ff == 0x1e else 'en'
     for var in ('LC_ALL', 'LC_MESSAGES', 'LANG'):
         v = os.environ.get(var)
         if v:
@@ -172,6 +176,7 @@ EN = {
     'ให้หน้าต่างอยู่บนสุดทับโปรแกรมอื่น': 'keep the window above other windows',
     'จำนวนจอ (0 = อัตโนมัติ)': 'number of views (0 = auto)',
     'เปิดหน้าต่างตั้งค่า': 'open the settings window',
+    'ปิดโปรแกรมที่เปิดอยู่': 'quit the running app',
 
     # ข้อผิดพลาดของ NVR / โมเดล
     'รหัสผ่าน NVR ไม่ถูกต้อง': 'Wrong NVR password',
@@ -313,6 +318,8 @@ EN = {
     'คุณภาพเมื่อดูกล้องเดียว': 'Quality with one camera',
     'vaapi,auto-safe = ถอดรหัสด้วย GPU · no = ใช้ CPU (ถ้าภาพเพี้ยนหรือดำ)':
         'vaapi,auto-safe = decode on the GPU · no = use the CPU (if the picture is garbled or black)',
+    'auto-safe = ถอดรหัสด้วย GPU · no = ใช้ CPU (ถ้าภาพเพี้ยนหรือดำ)':
+        'auto-safe = decode on the GPU · no = use the CPU (if the picture is garbled or black)',
     'ถอดรหัสวิดีโอ (hwdec)': 'Video decoding (hwdec)',
     'หน่วงต่ำ (ภาพสดทันใจ แต่อาจกระตุกเมื่อเครือข่ายไม่นิ่ง)':
         'Low latency (immediate picture, but may stutter on an unstable network)',

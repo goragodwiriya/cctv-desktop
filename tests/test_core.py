@@ -28,7 +28,8 @@ class Config(unittest.TestCase):
     def test_save_keeps_password_private_and_merges_defaults(self):
         C.save({'nvr': {'host': '10.0.0.1', 'password': 'x'}})
         self.addCleanup(C.CONFIG_FILE.unlink)
-        self.assertEqual(stat.S_IMODE(C.CONFIG_FILE.stat().st_mode), 0o600)
+        if not C.WINDOWS:
+            self.assertEqual(stat.S_IMODE(C.CONFIG_FILE.stat().st_mode), 0o600)
         cfg = C.load()
         self.assertEqual((cfg['nvr']['host'], cfg['nvr']['username'], cfg['language']), ('10.0.0.1', 'admin', 'auto'))
 
@@ -101,6 +102,7 @@ class Store(unittest.TestCase):
         self.assertEqual((s.get(new)['score'], s.get(new)['boxes']), (0.95, [{'label': 'person'}]))
 
 
+@unittest.skipIf(C.WINDOWS, 'ดู tests/test_windows.py')
 class Ipc(unittest.TestCase):
     def test_client_gets_hello_then_messages(self):
         path = os.path.join(os.environ['XDG_RUNTIME_DIR'], 'ipc-test.sock')
@@ -117,6 +119,7 @@ class Ipc(unittest.TestCase):
             self.assertEqual(json.loads(f.readline())['cam'], 1)
 
 
+@unittest.skipIf(C.WINDOWS, 'ใช้ notify-send')
 class Alerts(unittest.TestCase):
     """notify-send ปลอม: จดคำสั่งลงไฟล์ และตอบว่า "กด" เมื่อมี --action"""
 

@@ -12,20 +12,21 @@ import math
 import threading
 import os
 import sqlite3
+import re
 import subprocess
 import sys
 import time
 
-from PySide6.QtCore import QDate, QObject, QPoint, QRect, QRectF, QSettings, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QDate, QObject, QPoint, QRect, QRectF, QSettings, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
-from PySide6.QtGui import QAction, QColor, QIcon, QImageReader, QKeySequence, QPainter, QPen, QPixmap
+from PySide6.QtGui import QAction, QColor, QDesktopServices, QIcon, QImageReader, QKeySequence, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDateEdit, QDialog, QDialogButtonBox,
                                QDockWidget, QGridLayout, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
                                QMainWindow, QMenu, QMessageBox, QPushButton, QSizePolicy, QSystemTrayIcon, QToolBar,
                                QVBoxLayout, QWidget)
 
 from . import config as C
-from . import i18n
+from . import i18n, service
 from .i18n import N_, tr
 from .labels import kind_label
 from .settings import SettingsDialog, needs_reload, open_nvr_web
@@ -39,6 +40,7 @@ SHOT_DIR = C.HOME / 'Pictures' / 'cctv'
 
 def save_screenshot(parent, view: MpvView, name: str, ts: float):
     SHOT_DIR.mkdir(parents=True, exist_ok=True)
+    name = re.sub(r'[\\/:*?"<>|]', '_', name)   # ชื่อกล้องอาจมีตัวที่ใช้ในชื่อไฟล์ไม่ได้
     path = SHOT_DIR / f"{name}-{dt.datetime.fromtimestamp(ts).strftime('%Y%m%d-%H%M%S')}.jpg"
     try:
         view.mpv.command('screenshot-to-file', str(path), 'video')
@@ -338,7 +340,7 @@ class EventsPanel(QWidget):
         d = self.date.date()
         t0 = dt.datetime(d.year(), d.month(), d.day()).timestamp()
         try:
-            db = sqlite3.connect(f'file:{C.DB_PATH}?mode=ro', uri=True)
+            db = sqlite3.connect(C.DB_PATH.as_uri() + '?mode=ro', uri=True)
             rows = db.execute('SELECT id,cam,kind,start,end,score,snap,boxes FROM events WHERE start BETWEEN ? AND ? '
                               'ORDER BY start DESC LIMIT 2000', (t0, t0 + 86400)).fetchall()
             db.close()
@@ -425,7 +427,10 @@ class EventsPanel(QWidget):
     def open_folder(self):
         it = self.list.currentItem()
         path = os.path.dirname(it.data(Qt.UserRole)['snap']) if it and it.data(Qt.UserRole).get('snap') else str(C.SNAP_DIR)
-        subprocess.Popen(['xdg-open', path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if C.WINDOWS:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(path))
+        else:
+            subprocess.Popen(['xdg-open', path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 # ---------------------------------------------------------------- หน้าต่างหลัก
@@ -869,16 +874,6 @@ class MainWindow(QMainWindow):
 # ---------------------------------------------------------------- โหมดตรวจจับ (service)
 
 DETECT_MODES = [(N_('ตรวจจับ: ปิด'), 'off'), (N_('ตรวจจับ: ขณะเปิดแอป'), 'app'), (N_('ตรวจจับ: ตลอดเวลา'), 'always')]
-UNIT = 'cctv-engine.service'
-
-
-def systemctl(*args, timeout=30) -> int:
-    try:
-        return subprocess.run(['systemctl', '--user', *args], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                              timeout=timeout, check=False).returncode
-    except (OSError, subprocess.SubprocessError):
-        return -1
-
 
 class DetectControl(QObject):
     """เปิด/ปิด service ตรวจจับตามโหมด: off | app (เฉพาะตอนแอปเปิด) | always (ตลอดเวลา + เริ่มเองตอนบูต)"""
@@ -888,37 +883,39 @@ class DetectControl(QObject):
         self.settings = app.settings
         mode = self.settings.value('detect/mode', '', type=str)
         if mode not in ('off', 'app', 'always'):
-            mode = 'always' if systemctl('is-enabled', '-q', UNIT, timeout=5) == 0 else 'off'
+            mode = 'always' if service.enabled() else 'off'
         self.mode = mode
 
-    def _bg(self, *cmds):
-        def run():
-            for c in cmds:
-                systemctl(*c)
-        threading.Thread(target=run, daemon=True).start()
+    def _bg(self, fn, *args):
+        threading.Thread(target=fn, args=args, daemon=True).start()
 
     def set_mode(self, mode: str):
         self.mode = mode
         self.settings.setValue('detect/mode', mode)
-        if mode == 'off':
-            self._bg(('disable', '--now', UNIT))
-        elif mode == 'app':
-            self._bg(('disable', UNIT), ('start', UNIT))
-        else:
-            self._bg(('enable', '--now', UNIT))
+        self._bg(service.set_mode, mode)
 
     def on_start(self):
-        if self.mode == 'app':
-            self._bg(('start', UNIT))
+        if self.mode == 'app' or (C.WINDOWS and self.mode == 'always'):
+            self._bg(service.start)
+        if C.WINDOWS:   # ไม่มี systemd คอยเปิดใหม่ให้เมื่อ engine ล่ม
+            self.keep = QTimer(self, interval=30000, timeout=lambda: self.mode != 'off' and service.start())
+            self.keep.start()
 
     def on_quit(self):
         if self.mode == 'app':
-            systemctl('--no-block', 'stop', UNIT, timeout=5)
+            service.stop()
 
 
 # ---------------------------------------------------------------- ตัวควบคุมแอป (โปรแกรมเดียว หลายหน้าต่าง)
 
-SERVER_NAME = f'cctv-desktop-{os.getuid()}'
+SERVER_NAME = C.GUI_SERVER
+
+
+def settings_store() -> QSettings:
+    """มุมมองล่าสุด ขนาดหน้าต่าง โหมดตรวจจับ (Windows เก็บเป็นไฟล์แทน registry)"""
+    if C.WINDOWS:
+        return QSettings(str(C.CONFIG_DIR / 'gui.ini'), QSettings.IniFormat)
+    return QSettings('cctv-desktop', 'gui')
 
 
 class App(QObject):
@@ -933,7 +930,7 @@ class App(QObject):
         self.cam_by_id = {c['id']: c for c in self.cams}
         self.tray: QSystemTrayIcon | None = None
         self.quitting = False
-        self.settings = QSettings('cctv-desktop', 'gui')
+        self.settings = settings_store()
         self.popouts: dict[int, PopoutWindow] = {}
         self.win: MainWindow | None = None
         self.detect = DetectControl(self)
@@ -941,6 +938,8 @@ class App(QObject):
         self.client.message.connect(self.on_engine)
         self.client.connectedChanged.connect(self.on_conn)
         self.server = QLocalServer(self)
+        if C.WINDOWS:   # ค่าเริ่มต้นของ named pipe ให้ผู้ใช้อื่นในเครื่องอ่านได้
+            self.server.setSocketOptions(QLocalServer.UserAccessOption)
         QLocalServer.removeServer(SERVER_NAME)
         self.server.listen(SERVER_NAME)
         self.server.newConnection.connect(self._incoming)
@@ -1024,6 +1023,9 @@ class App(QObject):
         self.handle(parse_args(argv))
 
     def handle(self, a):
+        if a.quit:
+            QTimer.singleShot(0, self.quit)
+            return
         if a.popout:
             self.open_popout(a.popout, True if a.on_top else None)
             return
@@ -1129,6 +1131,8 @@ class App(QObject):
 
 def update_desktop_entry(only_if_missing: bool = False):
     """เมนูคลิกขวาที่ไอคอน (ชื่อกล้อง, ลิงก์เว็บ NVR) ให้ตรงกับค่าตั้งปัจจุบัน"""
+    if C.WINDOWS:   # เมนู Start สร้างโดยตัวติดตั้ง
+        return
     try:
         from . import desktop_entry
         if not (only_if_missing and desktop_entry.DESKTOP_FILE.exists()):
@@ -1155,6 +1159,7 @@ def parse_args(argv: list[str]):
     ap.add_argument('--on-top', action='store_true', help=tr('ให้หน้าต่างอยู่บนสุดทับโปรแกรมอื่น'))
     ap.add_argument('--layout', type=int, choices=[0, 1, 4, 9, 16], help=tr('จำนวนจอ (0 = อัตโนมัติ)'))
     ap.add_argument('--settings', action='store_true', help=tr('เปิดหน้าต่างตั้งค่า'))
+    ap.add_argument('--quit', action='store_true', help=tr('ปิดโปรแกรมที่เปิดอยู่'))
     return ap.parse_args(argv)
 
 
@@ -1172,7 +1177,11 @@ def forward_to_running(argv: list[str]) -> bool:
 
 
 def main():
-    os.environ.setdefault('QT_QPA_PLATFORM', 'xcb')   # mpv ฝังผ่าน X11 window id
+    if C.WINDOWS:
+        from . import winapi
+        winapi.set_app_id()
+    else:
+        os.environ.setdefault('QT_QPA_PLATFORM', 'xcb')   # mpv ฝังผ่าน X11 window id
     app = QApplication(sys.argv)
     import locale
     locale.setlocale(locale.LC_NUMERIC, 'C')   # QApplication ตั้ง locale ตามระบบ แต่ libmpv ต้องการ C
@@ -1182,9 +1191,11 @@ def main():
     app.setWindowIcon(QIcon.fromTheme(C.APP_ICON, QIcon(str(C.APP_ICON_FILE))))
     cfg = C.load()
     i18n.set_language(cfg.get('language'))
-    argv = app.arguments()[1:]
+    if C.WINDOWS:
+        winapi.register()
+    argv = sys.argv[1:]
     args = parse_args(argv)
-    if forward_to_running(argv):
+    if forward_to_running(argv) or args.quit:
         return 0
     if not cfg['nvr']['host'] and not cfg.get('cameras'):   # ครั้งแรก: ตั้งค่าในโปรแกรม ไม่ต้องแก้ไฟล์
         if SettingsDialog(None, cfg, first_run=True).exec() != QDialog.Accepted:

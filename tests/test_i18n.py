@@ -2,6 +2,7 @@ import ast
 import pathlib
 import re
 import string
+import sys
 import unittest
 from unittest import mock
 
@@ -64,6 +65,7 @@ class Translations(unittest.TestCase):
         i18n.set_language('th')
         self.assertEqual(tr('ถอยหลัง {text}', text='10 วิ'), 'ถอยหลัง 10 วิ')
 
+    @unittest.skipIf(sys.platform == 'win32', 'Windows ถามภาษาจากระบบ ไม่ใช่ตัวแปร LANG')
     def test_auto_follows_system(self):
         for lang, want in (('th_TH.UTF-8', 'th'), ('en_US.UTF-8', 'en'), ('C', 'en'), ('ja_JP.UTF-8', 'en')):
             with mock.patch.dict('os.environ', {'LANG': lang}, clear=True):

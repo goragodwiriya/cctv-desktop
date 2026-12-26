@@ -1,0 +1,9 @@
+# ไลบรารีที่รวมไว้ในตัวติดตั้งของ Windows
+-r requirements-deb.txt
+winrt-runtime==3.2.1
+winrt-Windows.Foundation==3.2.1
+winrt-Windows.Foundation.Collections==3.2.1
+winrt-Windows.Data.Xml.Dom==3.2.1
+winrt-Windows.UI.Notifications==3.2.1
+# MSVCP140.dll ที่ onnxruntime ต้องใช้ (Windows ที่เพิ่งลงใหม่ไม่มี)
+msvc-runtime

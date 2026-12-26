@@ -1,0 +1,52 @@
+name: Windows
+
+on:
+  push:
+    branches: [main, windows]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      PYTHONUTF8: '1'
+      GITHUB_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+
+      - name: Build the app folder
+        run: uv run --no-project --python 3.12 --with pillow packaging/build_windows.py
+
+      - name: Run tests with the bundled Python
+        timeout-minutes: 8
+        shell: bash
+        run: |
+          cp -r tests build/windows/app/
+          cd build/windows/app
+          PYTHONDONTWRITEBYTECODE=1 PYTHONFAULTHANDLER=1 python/python.exe -W ignore::DeprecationWarning -m unittest discover -v -s tests -t .
+          rm -rf tests
+
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          choco install innosetup -y --no-progress | Out-Null
+          $v = (Select-String -Path cctv_desktop/__init__.py -Pattern "'(.*)'").Matches[0].Groups[1].Value
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Q "/DVersion=$v" packaging\windows.iss
+          if ($LASTEXITCODE) { exit 1 }
+          Get-ChildItem dist
+
+      - name: Install, start, upgrade, uninstall
+        timeout-minutes: 8
+        shell: pwsh
+        run: packaging/test_installer.ps1
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-setup
+          path: dist/*-setup.exe

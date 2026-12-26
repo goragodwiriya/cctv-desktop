@@ -156,6 +156,8 @@ class Download:
                         self._on_progress(self)
         except Exception as e:  # noqa: BLE001
             self.error = C.redact(str(e))
+        if self.cancelled:
+            self._remove()   # Windows ลบไฟล์ที่ยังเปิดเขียนอยู่ไม่ได้ จึงลบอีกครั้งหลังปิดแล้ว
         self.done = True
         if not ready and not self.cancelled and self.size > 0:
             self._on_ready(self)
@@ -163,9 +165,12 @@ class Download:
 
     def cancel(self):
         self.cancelled = True
+        self._remove()
+
+    def _remove(self):
         try:
             self.path.unlink()
-        except FileNotFoundError:
+        except OSError:
             pass
 
 
@@ -283,7 +288,7 @@ class PlaybackWindow(QWidget):
     @staticmethod
     def _events(cam_id, t0, t1) -> list[dict]:
         try:
-            db = sqlite3.connect(f'file:{C.DB_PATH}?mode=ro', uri=True)
+            db = sqlite3.connect(C.DB_PATH.as_uri() + '?mode=ro', uri=True)
             rows = db.execute('SELECT kind,start,end FROM events WHERE cam=? AND start BETWEEN ? AND ?',
                               (cam_id, t0, t1)).fetchall()
             db.close()

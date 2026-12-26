@@ -3,22 +3,29 @@
 - ค่าตั้ง:  ~/.config/cctv-desktop/config.json (สิทธิ์ 600 มีรหัส NVR)
 - ข้อมูล:  ~/.local/share/cctv-desktop (events.db, snaps/, models/, venv/)
 - socket: $XDG_RUNTIME_DIR/cctv-desktop.sock (engine → GUI)
+- Windows: %APPDATA%\\cctv-desktop (ค่าตั้ง) · %LOCALAPPDATA%\\cctv-desktop (ข้อมูล) · named pipe แทน socket
 """
 from __future__ import annotations
 
 import copy
+import getpass
+import hashlib
 import json
 import os
 import pathlib
 import re
+import sys
 import time
 from urllib.parse import quote
 
 from .i18n import tr
 
+WINDOWS = sys.platform == 'win32'
 HOME = pathlib.Path.home()
-CONFIG_DIR = pathlib.Path(os.environ.get('XDG_CONFIG_HOME') or HOME / '.config') / 'cctv-desktop'
-DATA_DIR = pathlib.Path(os.environ.get('XDG_DATA_HOME') or HOME / '.local/share') / 'cctv-desktop'
+CONFIG_DIR = pathlib.Path(os.environ.get('XDG_CONFIG_HOME') or (WINDOWS and os.environ.get('APPDATA'))
+                          or HOME / '.config') / 'cctv-desktop'
+DATA_DIR = pathlib.Path(os.environ.get('XDG_DATA_HOME') or (WINDOWS and os.environ.get('LOCALAPPDATA'))
+                        or HOME / '.local/share') / 'cctv-desktop'
 CONFIG_FILE = CONFIG_DIR / 'config.json'
 SOCKET_PATH = pathlib.Path(os.environ.get('XDG_RUNTIME_DIR') or '/tmp') / 'cctv-desktop.sock'
 DB_PATH = DATA_DIR / 'events.db'
@@ -29,6 +36,12 @@ CHANNELS_CACHE = DATA_DIR / 'channels.json'
 APP_DIR = pathlib.Path(__file__).resolve().parent.parent
 APP_ICON = 'cctv-desktop'   # ชื่อไอคอนในธีม (ติดตั้งโดย .deb หรือ install.sh)
 APP_ICON_FILE = APP_DIR / 'assets' / 'icon.png'
+# ชื่อสำหรับ QLocalSocket/QLocalServer: Linux = path/ชื่อ socket · Windows = ชื่อ named pipe (แยกตามผู้ใช้และโฟลเดอร์ข้อมูล)
+if WINDOWS:
+    INSTANCE = hashlib.sha256(f'{getpass.getuser()}|{DATA_DIR}'.encode()).hexdigest()[:16]
+    ENGINE_SERVER, GUI_SERVER = f'cctv-engine-{INSTANCE}', f'cctv-desktop-{INSTANCE}'
+else:
+    ENGINE_SERVER, GUI_SERVER = str(SOCKET_PATH), f'cctv-desktop-{os.getuid()}'
 
 DEFAULTS: dict = {
     'nvr': {
@@ -71,7 +84,8 @@ DEFAULTS: dict = {
         'offline_alert': 45,
     },
     'live': {
-        'hwdec': 'vaapi,auto-safe',  # ถอดรหัสด้วย GPU (VAAPI) ก่อน ไม่ได้ค่อยให้ mpv เลือกเอง
+        # ถอดรหัสด้วย GPU: Linux ลอง VAAPI ก่อน ไม่ได้ค่อยให้ mpv เลือกเอง · Windows mpv เลือก D3D11 เอง
+        'hwdec': 'auto-safe' if WINDOWS else 'vaapi,auto-safe',
         'grid_quality': 'sd',        # คุณภาพเมื่อแสดงหลายกล้อง
         'single_quality': 'hd',      # คุณภาพเมื่อดูกล้องเดียว/ขยาย/หน้าต่างแยก
         'low_latency': True,
@@ -119,7 +133,14 @@ def save(cfg: dict) -> None:
     tmp = CONFIG_FILE.with_suffix('.tmp')
     tmp.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), 'utf-8')
     os.chmod(tmp, 0o600)
-    tmp.replace(CONFIG_FILE)
+    for left in range(9, -1, -1):
+        try:
+            tmp.replace(CONFIG_FILE)
+            return
+        except PermissionError:   # Windows: engine กำลังอ่านไฟล์อยู่พอดี
+            if not left:
+                raise
+            time.sleep(0.05)
 
 
 def ensure_dirs() -> None:
