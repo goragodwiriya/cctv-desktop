@@ -31,7 +31,8 @@ rm -f "$OPT/python/lib/python$PYVER/EXTERNALLY-MANAGED"
 
 # 2) ไลบรารี Python
 say "Python packages"
-uv pip install -q --python "$PY" -r "$SRC/packaging/requirements-deb.txt"
+# copy: ค่าเริ่มต้นของ uv คือ hardlink กับแคช → strip ข้างล่างจะไปแก้ไฟล์ของ venv อื่นที่กำลังใช้อยู่ (โปรแกรมล่ม)
+uv pip install -q --link-mode=copy --python "$PY" -r "$SRC/packaging/requirements-deb.txt"
 
 # 3) ตัดส่วนที่ไม่ใช้ (ขนาดลดจาก ~1 GB เหลือราว 1/4)
 say "ตัดส่วนที่ไม่ใช้"
