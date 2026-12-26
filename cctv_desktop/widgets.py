@@ -122,6 +122,8 @@ class MpvView(QWidget):
                     input_default_bindings=False, input_vo_keyboard=False, input_cursor=False, cursor_autohide='no',
                     rtsp_transport='tcp', network_timeout=10, msg_level='all=error', aid='no', sid='no',
                     keepaspect=True, hr_seek='yes',
+                    # สคริปต์ Lua ของ mpv ไม่ได้ใช้ (ทุกช่องกล้องจะเปิดเธรดเพิ่มโดยเปล่าประโยชน์)
+                    load_scripts=False, ytdl=False, load_stats_overlay=False, load_auto_profiles=False,
                     demuxer_max_back_bytes='50MiB')
         if live:
             # FFmpeg ใช้ timeout หน่วยไมโครวินาทีกับ RTSP แม้จะตั้ง network_timeout ของ mpv แล้ว

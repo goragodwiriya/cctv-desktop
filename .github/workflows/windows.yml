@@ -29,7 +29,7 @@ jobs:
         run: |
           cp -r tests build/windows/app/
           cd build/windows/app
-          PYTHONDONTWRITEBYTECODE=1 PYTHONFAULTHANDLER=1 python/python.exe -W ignore::DeprecationWarning -m unittest discover -v -s tests -t .
+          PYTHONDONTWRITEBYTECODE=1 python/python.exe -W ignore::DeprecationWarning -m unittest discover -v -s tests -t .
           rm -rf tests
 
       - name: Build the installer
