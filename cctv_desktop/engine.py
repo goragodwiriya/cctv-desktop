@@ -649,7 +649,8 @@ class Engine:
         self.ipc.close()
 
 
-def main():
+def main(guard=None):
+    """guard: winapi.EngineGuard ที่ตัวเปิดโปรแกรมบน Windows จองไว้แล้ว"""
     import faulthandler
     faulthandler.enable()                                   # segfault → พิมพ์ stack ลง journal
     if not C.WINDOWS:
@@ -658,13 +659,13 @@ def main():
     # ห้ามใช้ av.logging.set_level(): มันส่ง log ของ FFmpeg ผ่าน Python callback ที่ต้องขอ GIL จากเธรด native
     # → deadlock ทั้งโปรเซส (ทดสอบแล้วค้างตอนหยุด engine จน systemd ต้อง SIGKILL) · ตั้งระดับฝั่ง FFmpeg ตรง ๆ แทน
     av.logging.set_libav_level(av.logging.ERROR)
-    guard = None
     if C.WINDOWS:
         from . import winapi
-        guard = winapi.EngineGuard()
-        if not guard.acquire():
-            log.info('engine is already running')
-            return
+        if guard is None:
+            guard = winapi.EngineGuard()
+            if not guard.acquire():
+                log.info('engine is already running')
+                return
     eng = Engine()
     if guard:
         winapi.register()

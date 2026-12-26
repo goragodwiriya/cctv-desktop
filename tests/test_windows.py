@@ -117,6 +117,14 @@ class EngineProcess(unittest.TestCase):
         service.start()
         self.assertTrue(wait_for(self.pid, 30), self.log())
 
+    def test_stop_while_starting(self):
+        """เปิดแล้วปิดโปรแกรมทันที engine ต้องไม่ทำงานค้าง"""
+        service.start()
+        proc = service._started
+        service.stop()
+        self.assertEqual(proc.wait(30), 0, self.log())
+        self.assertFalse(winapi.engine_exists())
+
 
 class Video(unittest.TestCase):
     def test_mouse_reaches_the_app(self):

@@ -49,9 +49,9 @@ def command(kind: str) -> list[str]:
     return [str(w if w.exists() else exe), str(C.APP_DIR / 'bin' / f'cctv-{kind}.pyw')]
 
 
-def spawn(cmd: list[str]) -> None:
-    subprocess.Popen(cmd, creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP,
-                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
+def spawn(cmd: list[str]) -> subprocess.Popen:
+    return subprocess.Popen(cmd, creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP,
+                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
 
 
 def log_to_file(name: str) -> None:
@@ -156,6 +156,14 @@ def engine_running() -> bool:
     stopping = k32.WaitForSingleObject(h, 0) == 0
     k32.CloseHandle(h)
     return not stopping
+
+
+def engine_exists() -> bool:
+    """รวมตัวที่กำลังปิด"""
+    h = _open_event()
+    if h:
+        k32.CloseHandle(h)
+    return bool(h)
 
 
 def stop_engine(wait: float = 0) -> bool:

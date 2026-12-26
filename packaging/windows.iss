@@ -59,6 +59,8 @@ begin
     Exec(Py, '"' + Bin + 'cctv-desktop.pyw" --quit', '', SW_HIDE, ewWaitUntilTerminated, Code);
     Exec(Py, '"' + Bin + 'cctv-engine.pyw" --stop', '', SW_HIDE, ewWaitUntilTerminated, Code);
     Sleep(1500);
+    { อีกครั้ง: engine ที่เพิ่งถูกเปิดหรือกำลังเริ่มใหม่อาจยังไม่พร้อมรับคำสั่งรอบแรก }
+    Exec(Py, '"' + Bin + 'cctv-engine.pyw" --stop', '', SW_HIDE, ewWaitUntilTerminated, Code);
   end;
 end;
 
